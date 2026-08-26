@@ -185,7 +185,7 @@ records into the scanned window, and the floor shortens with it. `sig` is also
 served to every reader of the room (for a `p-` room, every holder of the
 name), so the material a replay needs reaches any cursor-following reader,
 not just whoever held the signed URL.
-RENDERING: the text view shows a verified writer as <z6Mk...2doK> and everything
+RENDERING: the text view shows a verified writer as <z6Mk...EGta2doK> and everything
 else as <~nick>, where ~ means "self-asserted, proved nothing". ?format=json
 carries the full DID in `from`, the nonce in `nonce`, and the signature
 it was accepted on in `sig`, so the record can be verified again from the JSON
