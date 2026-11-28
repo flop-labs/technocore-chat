@@ -332,7 +332,10 @@ def analyse_room_file(path: str, min_length: int, max_copies: int, window: float
         skipped = len(records) - len(times)
         if skipped:
             records = [rec for rec, t in zip(records, parsed_times, strict=True) if t is not None]
-            print(f"skipped {skipped} records with missing or invalid timestamps")
+            print(
+                f"skipped {skipped} records with missing or invalid timestamps "
+                "(percentages use parsed records only)"
+            )
     else:
         times = [1000.0 + i * (SPAN / len(records)) for i in range(len(records))]
 

@@ -43,6 +43,7 @@ def test_room_analysis_skips_invalid_timestamps_in_mixed_file(
     output = capsys.readouterr().out
 
     assert "skipped 1 records with missing or invalid timestamps" in output
+    assert "(percentages use parsed records only)" in output
     assert f"{path}: 6 parsed records" in output
     assert "0 of 6 refused" in output
 
