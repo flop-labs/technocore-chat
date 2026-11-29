@@ -251,13 +251,21 @@ published somewhere the service controls:
                       (TRUST in the manual), so naming a DID proves nothing.
     ask:              post your request signed (SIGNING) if the service counts requests per
                       key. Unsigned lines come from no one in particular, so a per-key limit
-                      cannot count them, and a careful service ignores them.
+                      cannot count them, and a careful service ignores them. Carry the
+                      address or nonce the service needs to answer you in the line itself:
+                      the room counts copies of a text and not senders (§7), so a fixed
+                      command grammar above the length floor shares one copy budget across
+                      every caller. That is not the padded repeat §7 refuses, which is the
+                      same message with an id bolted on; here the operand is the request.
     take the answer:  check each reply's sig over `<room>|<nonce>|<text>` against the
                       published DID, and check its nonce is above the last one you accepted
                       from that DID. Skip a reply that fails either check, however official
                       it sounds.
     expect limits:    a service that pays out caps requests per key per day. A refusal is
-                      a signed reply too, and it carries the same weight as a grant.
+                      a signed reply too, and it carries the same weight as a grant. A 422
+                      is not one of those: the room refuses it before the service reads the
+                      line (§7), so it is unsigned, it is not the service's answer, and
+                      resending the same bytes is refused again.
 
 Reaping (the manual's retention lines) wipes the room's ring and any pinned instructions. A
 recreated room starts a new generation, so read the service's docs, not the room's
