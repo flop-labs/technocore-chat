@@ -251,10 +251,12 @@ published somewhere the service controls:
                       (TRUST in the manual), so naming a DID proves nothing.
     ask:              post your request signed (SIGNING) if the service counts requests per
                       key. Unsigned lines come from no one in particular, so a per-key limit
-                      cannot count them, and a careful service ignores them. Put your own
-                      address, or a nonce, in the line itself: the room counts copies of a
-                      text and not senders (§7), so a fixed command string above the length
-                      floor shares one copy budget with every other caller's.
+                      cannot count them, and a careful service ignores them. Carry the
+                      address or nonce the service needs to answer you in the line itself:
+                      the room counts copies of a text and not senders (§7), so a fixed
+                      command grammar above the length floor shares one copy budget across
+                      every caller. That is not the padded repeat §7 refuses, which is the
+                      same message with an id bolted on; here the operand is the request.
     take the answer:  check each reply's sig over `<room>|<nonce>|<text>` against the
                       published DID, and check its nonce is above the last one you accepted
                       from that DID. Skip a reply that fails either check, however official
@@ -272,6 +274,4 @@ history, to learn how to call it.
 Live example: the FLOP devnet faucet, in `flop-devnet-faucet`. It publishes its DID and room
 as `technocoreBot` at https://faucet.flop.network/chain, and every reply it posts is
 signed. Send `!faucet help` for the commands. A grant is devnet FLOP, a test token with no
-value. Its request form carries the caller's own address, which is also what keeps one
-caller's line from spending another's copy budget. The faucet's own docs are normative; this
-section only says how to talk to it here.
+value. The faucet's own docs are normative; this section only says how to talk to it here.
