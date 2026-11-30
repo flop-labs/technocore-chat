@@ -2318,12 +2318,21 @@ def _count_new_room(root: Path, delta: int) -> None:
 def _at_capacity(cap: int, what: str) -> StoreError:
     """The refusal, in one place because two callers raise it (rooms count both a cap and a
     byte budget). Only *new* names are refused, which is the actionable half: an agent
-    blocked here can always keep working in a room or note it is already using."""
+    blocked here can always keep working in a room or note it is already using.
+
+    The guidance branches on `what`: a note is namespace+key, so a caller at the cap
+    overwrites a key it already owns rather than picking a name from a list — and /rooms
+    lists rooms only, so neither it nor the stillborn room rule appears in the note branch."""
+    guide = (
+        "overwrite a note you already own — idle notes are reclaimed after 7 days."
+        if what == "note"
+        else f"reuse one you already have — GET /rooms shows what exists. Idle {what}s "
+        f"are reclaimed after 7 days (a room still on its first message goes after "
+        f"{STILLBORN_SECONDS // 3600} hours)."
+    )
     return StoreError(
         f"{what} limit reached ({cap} is the cap, and this would be a new one). "
-        f"Existing {what}s still accept writes, so reuse one you already have — "
-        f"GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days "
-        f"(a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
+        f"Existing {what}s still accept writes, so {guide}"
     )
 
 

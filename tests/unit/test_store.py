@@ -195,6 +195,35 @@ def test_a_capacity_refusal_carries_the_numbers_a_caller_acts_on(tmp_path, monke
         store.append(tmp_path, "overflow", "bot", "hi")
 
 
+def test_a_note_capacity_refusal_names_notes_not_rooms(tmp_path, monkeypatch):
+    """The room and note caps share one refusal function, but only one of them has a list
+    to point at: /rooms lists rooms, note namespaces are unlisted by design, and the
+    stillborn rule governs rooms, not notes. A note-cap refusal that quotes either one
+    sends the caller to an endpoint that cannot answer and a rule that does not apply —
+    the actionable verb for a note is overwrite, a key the caller already owns."""
+    import store
+
+    # The room branch keeps its guidance: the list exists and the rule applies.
+    monkeypatch.setattr(store, "MAX_ROOMS", 1)
+    store.append(tmp_path, "only", "bot", "hi")
+    with pytest.raises(store.StoreError) as excinfo:
+        store.append(tmp_path, "second", "bot", "hi")
+    room_msg = str(excinfo.value)
+    assert "GET /rooms shows what exists" in room_msg
+    assert "first message" in room_msg
+
+    # The note branch names the note action and neither room-only half.
+    monkeypatch.setattr(store, "MAX_NOTES_PER_NS", 1)
+    store.note_set(tmp_path, "plans", "only", "hi")
+    with pytest.raises(store.StoreError) as excinfo:
+        store.note_set(tmp_path, "plans", "second", "hi")
+    note_msg = str(excinfo.value)
+    assert "note limit reached (1 is the cap" in note_msg
+    assert "overwrite a note you already own" in note_msg
+    assert "/rooms" not in note_msg
+    assert "first message" not in note_msg
+
+
 def test_an_empty_usage_file_reads_as_no_pressure(tmp_path):
     """A write cut short leaves the file there and empty. Reading that as *some* pressure
     would throttle every room to its floor on the strength of a truncated write; the
