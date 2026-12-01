@@ -1241,6 +1241,40 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_signed_say_lanes_text_param_names_its_smaller_url_budget(client):
+    """The bug this closes (#76): the signed GET lane's `text` param carried a bare
+    schema while the unsigned lane explained that the URL is the real limit — and
+    the signed lane has strictly less URL to spend, because the DID, signature and
+    nonce sit in the path ahead of the text. A caller that trusts `maxLength: 4096`
+    on both lanes learns the signed one is shorter only when the proxy kills the
+    request with no 400/body.
+    """
+    import didkey
+    import store
+    from manifest import _DID_LENGTH
+
+    doc = client.get("/openapi.json").json()
+    say = doc["paths"]["/r/{room}/say/{nick}/{text}"]["get"]
+    signed = doc["paths"]["/r/{room}/say-signed/{did}/{sig}/{nonce}/{text}"]["get"]
+    unsigned_text = next(p for p in say["parameters"] if p["name"] == "text")
+    signed_text = next(p for p in signed["parameters"] if p["name"] == "text")
+    # Both lanes describe the parameter, with the same shape and the same stored
+    # cap — the lanes share one text param, so a future lane cannot be born
+    # undescribed the way the signed one was.
+    assert unsigned_text["description"]
+    assert signed_text["description"]
+    assert signed_text["schema"] == unsigned_text["schema"]
+    assert signed_text["schema"]["maxLength"] == store.MAX_TEXT_CHARS
+    # …and the signed description states the path arithmetic, not just "less":
+    # /say-signed/<did 56>/<sig 86>/<nonce 13>/ is 170 bytes of path against 54
+    # for the longest nickname, so 116 fewer bytes are left for text — and 4096
+    # CJK characters percent-encode to 36,864 bytes.
+    assert 12 + _DID_LENGTH + 1 + didkey.SIG_CHARS + 1 + 13 + 1 == 170
+    assert "170" in signed_text["description"] and "54" in signed_text["description"]
+    assert "116" in signed_text["description"] and "36,864" in signed_text["description"]
+    assert "POST" in signed_text["description"]
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that

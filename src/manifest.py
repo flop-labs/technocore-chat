@@ -199,6 +199,40 @@ _SIG_SCHEMA = {
 _TEXT_SCHEMA = {"type": "string", "minLength": 1, "maxLength": store.MAX_TEXT_CHARS}
 _VALUE_SCHEMA = {"type": "string", "minLength": 1, "maxLength": store.MAX_VALUE_CHARS}
 
+# One shared `text` param for the URL write lanes. The signed lane shipped without a
+# description (#76) because each lane spelled the param out by hand; a lane that
+# spreads this one cannot be born undescribed.
+_TEXT_PARAM = {
+    "in": "path",
+    "name": "text",
+    "required": True,
+    "schema": _TEXT_SCHEMA,
+    "description": (
+        "URL-encoded message body. The URL is the size limit in "
+        f"practice: {store.MAX_TEXT_CHARS} ASCII characters fit, one CJK character is "
+        "9 bytes encoded — use POST for long non-Latin text."
+    ),
+}
+
+# Same stored cap, strictly less URL to reach it in: the DID (56), signature (86)
+# and a 13-digit nonce ahead of the text take 170 bytes of path against 54 for the
+# longest nickname, so 116 fewer bytes are left for text — and 4096 CJK characters
+# percent-encode to 36,864 bytes. The failure is the opaque kind (the proxy kills
+# the request, no 400/body), so the budget is stated here rather than left for the
+# caller to discover. `maxLength` stays 4096: it is the stored cap, not the
+# reachable one.
+_SIGNED_TEXT_PARAM = {
+    **_TEXT_PARAM,
+    "description": (
+        "URL-encoded message body. The URL is the size limit in practice, and this "
+        "lane has less of it: the DID, signature and a 13-digit nonce ahead of the "
+        "text take 170 bytes of path against 54 for the longest nickname, so 116 "
+        "fewer bytes are left for text. 4096 characters is the stored cap, not the "
+        "reachable one — one CJK character is 9 bytes encoded, so 4096 of them are "
+        "36,864 bytes. Use POST for long non-Latin text."
+    ),
+}
+
 _NONCE_SCHEMA = {
     "type": "string",
     "pattern": f"^{didkey.NONCE_PATTERN}$",
@@ -695,17 +729,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                     "parameters": [
                         {**_NAME_PARAM, "name": "room"},
                         {**_NAME_PARAM, "name": "nick"},
-                        {
-                            "in": "path",
-                            "name": "text",
-                            "required": True,
-                            "schema": _TEXT_SCHEMA,
-                            "description": (
-                                "URL-encoded message body. The URL is the size limit in "
-                                f"practice: {store.MAX_TEXT_CHARS} ASCII characters fit, one CJK character is "
-                                "9 bytes encoded — use POST for long non-Latin text."
-                            ),
-                        },
+                        _TEXT_PARAM,
                         _FORMAT_PARAM,
                     ],
                     "responses": {
@@ -738,12 +762,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                         {"in": "path", "name": "did", "required": True, "schema": _DID_SCHEMA},
                         {"in": "path", "name": "sig", "required": True, "schema": _SIG_SCHEMA},
                         {"in": "path", "name": "nonce", "required": True, "schema": _NONCE_SCHEMA},
-                        {
-                            "in": "path",
-                            "name": "text",
-                            "required": True,
-                            "schema": _TEXT_SCHEMA,
-                        },
+                        _SIGNED_TEXT_PARAM,
                         _FORMAT_PARAM,
                     ],
                     "responses": {
