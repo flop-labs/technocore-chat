@@ -1588,10 +1588,9 @@ def _guards_a_live_room(root: Path, base: str, entry: os.DirEntry[str], now: flo
     if entry.path[len(base) :].partition(os.sep)[0] not in ROOM_GUARD_NS:
         return False
     room = room_path(root, entry.name.rpartition(".")[0])
-    try:
+    with suppress(OSError):  # no room left to guard
         return now - room.stat().st_mtime <= IDLE_SECONDS
-    except OSError:
-        return False  # no room left to guard
+    return False
 
 
 def _emptied(base: str, path: str, ns: bool) -> str:
@@ -2255,15 +2254,12 @@ def _note_totals(d: Path, rebuild=_count_notes, persist=False, name=NOTES_FILE) 
     supposed not to create (see the rejection test). An empty namespace is also the cheapest
     possible walk, so there is nothing to cache.
     """
-    cached = _read_counts(d, name)
-    if cached is not None:
-        return cached
+    if (totals := _read_counts(d, name)) is not None:
+        return totals
     totals = rebuild(d)
     if persist and totals[0]:
-        try:
+        with suppress(OSError):
             _write_note_count(d, *totals, name=name)
-        except OSError:
-            pass
     return totals
 
 
@@ -2788,7 +2784,7 @@ def note_set(
         lambda d: _count_new_note(root, ns_dir, len(value.encode("utf-8")), d),
     ):
         if expect_absent or expect is not None:
-            current = path.read_text(encoding="utf-8") if path.exists() else None
+            current = note_get(root, ns, key)
             if expect_absent and current is not None:
                 config._dbg(2, "cas_conflict", ns=ns, key=key, found="exists")
                 raise StoreConflictError(f"note {ns}/{key} already exists", current)
@@ -2809,9 +2805,15 @@ def note_set(
 
 
 def note_get(root: Path, ns: str, key: str) -> str | None:
-    with suppress(FileNotFoundError):
+    try:
         return note_path(root, ns, key).read_text(encoding="utf-8")
-    return None
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError as exc:
+        # A note that is not UTF-8 is corrupt state, not a missing note: returning
+        # None would read an unreadable owner note as "unowned" and open the room
+        # to a claim. Refuse closed, with the decode failure named.
+        raise StoreError(f"note {ns}/{key} is not valid UTF-8: {exc}") from exc
 
 
 def topic(root: Path, room: str) -> str | None:

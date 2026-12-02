@@ -368,6 +368,26 @@ def test_the_note_side_of_the_sweep_is_wired_up_too(tmp_path):
     assert not note.parent.exists()
 
 
+def test_a_note_that_is_not_utf8_refuses_closed_instead_of_500ing(tmp_path):
+    """A corrupt note file is state damage, not a missing note.
+
+    note_get used to let UnicodeDecodeError escape, so every read of the note —
+    including the ownership gates that read room-owners through it — was a 500.
+    Returning None instead would be worse: an unreadable owner note would read
+    as "unowned" and open the room to a claim. The read refuses with a
+    StoreError (the 400 lane), and the CAS read in note_set shares the refusal.
+    """
+    import store
+
+    store.note_set(tmp_path, "room-owners", "d-room", "did:key:z6MkExample")
+    store.note_path(tmp_path, "room-owners", "d-room").write_bytes(b"\xff\xfe torn")
+    with pytest.raises(store.StoreError, match="not valid UTF-8"):
+        store.note_get(tmp_path, "room-owners", "d-room")
+    with pytest.raises(store.StoreError, match="not valid UTF-8"):
+        store.note_set(tmp_path, "room-owners", "d-room", "did:key:z6MkOther", expect="x")
+    assert store.note_get(tmp_path, "room-owners", "d-absent") is None, "missing stays missing"
+
+
 def test_a_lock_is_never_swept_while_its_data_file_is_there(tmp_path):
     """The sweep spares a lock whose data file still exists, whatever the lock's own age —
     a lock is touched only when someone writes, so a busy room with a quiet week looks
