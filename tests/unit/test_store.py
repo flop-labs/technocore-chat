@@ -900,6 +900,30 @@ def test_listings_never_echo_a_name_the_validator_would_reject(tmp_path):
     assert [r["room"] for r in store.room_stats(tmp_path)["rooms"]] == ["ok"]
 
 
+def test_a_record_with_a_bool_or_negative_seq_is_garbage_not_a_head(tmp_path):
+    """`isinstance(True, int)` is True, so a hand-edited `seq: true` parsed as a
+    record and a `seq: -5` became the room's head: `last_seq` returned it, the
+    next append counted up from negative, and every `since=` cursor broke on
+    records at or below zero. A seq is a non-negative int by type, or the line
+    is the torn-write garbage `_parse` already refuses.
+    """
+    import store
+
+    path = store.room_path(tmp_path, "poisoned")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        b'{"seq": 7, "ts": "2026-08-27T00:00:00.000000Z", "from": "bot", "text": "real"}\n',
+        b'{"seq": true, "ts": "2026-08-27T00:00:00.000000Z", "from": "bot", "text": "bool"}\n',
+        b'{"seq": -5, "ts": "2026-08-27T00:00:00.000000Z", "from": "bot", "text": "negative"}\n',
+        b'{"seq": 5.0, "ts": "2026-08-27T00:00:00.000000Z", "from": "bot", "text": "float"}\n',
+    ]
+    path.write_bytes(b"".join(lines))
+    view = store.read_messages(tmp_path, "poisoned", limit=10)
+    assert [m["text"] for m in view["messages"]] == ["real"]
+    assert store.last_seq(tmp_path, "poisoned") == 7
+    assert store.append(tmp_path, "poisoned", "bot", "next")["seq"] == 8
+
+
 def test_old_second_precision_records_still_parse(tmp_path, monkeypatch):
     """Records written before microsecond timestamps must keep reading — `ts` is opaque."""
     import store

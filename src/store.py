@@ -884,7 +884,11 @@ def _parse(line: bytes) -> dict | None:
         rec = orjson.loads(line)
     except (ValueError, UnicodeDecodeError):
         return None  # torn write at EOF, or hand-edited garbage
-    return rec if isinstance(rec, dict) and isinstance(rec.get("seq"), int) else None
+    # `type(...) is int`, not isinstance: bool is an int subclass, and a `seq: true`
+    # or a negative seq is hand-edited garbage — as a head it poisons last_seq and
+    # every cursor behind it.
+    seq = rec.get("seq") if isinstance(rec, dict) else None
+    return rec if type(seq) is int and seq >= 0 else None
 
 
 def read_messages(
@@ -1166,14 +1170,11 @@ def _set_seq_entry(root: Path, room: str, floor: int | None) -> None:
     `_bump`: the caller's write has already succeeded and must not be failed by bookkeeping.
     """
     path = _seq_state_path(root, room)
-    try:
-        with _locked(path):
-            gen = _seq_field(root, room, "gen") + (1 if floor is None else 0)
-            state = _read_seq_state(path)
-            state[room] = {"floor": floor or 0, "gen": gen, "t": int(time.time())}
-            _replace(path, orjson.dumps(state), fsync=config.FSYNC)
-    except OSError:
-        pass
+    with suppress(OSError), _locked(path):
+        gen = _seq_field(root, room, "gen") + (1 if floor is None else 0)
+        state = _read_seq_state(path)
+        state[room] = {"floor": floor or 0, "gen": gen, "t": int(time.time())}
+        _replace(path, orjson.dumps(state), fsync=config.FSYNC)
 
 
 def last_seq(root: Path, room: str) -> int:
@@ -1515,17 +1516,15 @@ def _stillborn(path: Path | str) -> bool:
     file is not stillborn: deleting what cannot be counted is how a reaper eats live data.
     """
     seen = 0
-    try:
-        with open(path, "rb") as f:
-            for line in f:
-                if _parse(line) is None:
-                    continue
-                seen += 1
-                if seen > STILLBORN_MESSAGES:
-                    return False
-    except OSError:
-        return False
-    return True
+    with suppress(OSError), open(path, "rb") as f:
+        for line in f:
+            if _parse(line) is None:
+                continue
+            seen += 1
+            if seen > STILLBORN_MESSAGES:
+                return False
+        return True
+    return False
 
 
 def _reapable(
@@ -2601,8 +2600,9 @@ def _last_nonce(root: Path, room: str, did: str) -> int | None:
             if did_b not in raw:
                 continue
             rec = _parse(raw)
-            if rec is not None and rec.get("from") == did and isinstance(rec.get("nonce"), int):
-                return rec["nonce"]
+            nonce = rec.get("nonce") if rec is not None and rec.get("from") == did else None
+            if type(nonce) is int and nonce >= 0:
+                return nonce
     return None
 
 
@@ -2625,7 +2625,7 @@ def _write_record(
         rec = {"seq": 0, "ts": _now(), "from": valid_name(nick), "text": clean_text(text)}
     else:
         didkey.public_key(did)
-        if not isinstance(nonce, int) or nonce < 0:
+        if type(nonce) is not int or nonce < 0:
             raise StoreError(
                 f"signed writes need a non-negative integer nonce, got {nonce!r} — 1-19 "
                 "digits, greater than the last one this key used in this room. A counter "
