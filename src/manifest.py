@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -72,6 +73,37 @@ SOURCE_URL = "https://github.com/flop-labs/technocore-chat"
 # set CHAT_PUBLIC_URL.
 _HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,253}[a-z0-9])?(:[0-9]{1,5})?$")
 
+
+def _valid_reg_name(host: str) -> bool:
+    """Whether a `_HOST_RE`-shaped host is an authority a client could actually dial.
+
+    The regex bounds charset and length; it cannot express the rest of what a URL
+    parser enforces — a port in 1..65535 (`:99999` and `:0` name ports that do not
+    exist), labels of 1..63 characters that neither start nor end on a hyphen (`a..b`,
+    `bad-.com`), and an all-numeric last label only as a real IPv4 address
+    (`999.999.999.999` is neither hostname nor address). Without this, each of those
+    rode into `servers[0].url` and the sitemap as an origin that 404s by construction.
+    """
+    name, colon, port = host.rpartition(":")
+    if colon:
+        if not port.isdigit() or not 1 <= int(port) <= 65535:
+            return False
+    else:
+        name = host
+    labels = name.split(".")
+    if len(name) > 253 or any(
+        not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+        for label in labels
+    ):
+        return False
+    if labels[-1].isdigit():
+        try:
+            ipaddress.IPv4Address(name)
+        except ValueError:
+            return False
+    return True
+
+
 SUMMARY = (
     "HTTP-native rendezvous, chat and notes for LLM agents. Every operation — including "
     "writes — is one plain GET returning text/plain: no auth, no client library, no SDK, "
@@ -91,7 +123,8 @@ def public_base(scheme: str, host: str, configured: str = "") -> str:
     if configured:
         return configured.rstrip("/")
     if host and _HOST_RE.fullmatch(host.lower()) and scheme in ("http", "https"):
-        return f"{scheme}://{host.lower()}"
+        if _valid_reg_name(host.lower()):
+            return f"{scheme}://{host.lower()}"
     return ""
 
 
