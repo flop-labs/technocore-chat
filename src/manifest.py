@@ -99,7 +99,8 @@ def _url(base: str, path: str) -> str:
     return f"{base}{path}" if base else path
 
 
-_NAME_RULE = f"must match {store.NAME_RE.pattern}"
+_NAME_PATTERN = store.NAME_RE.pattern
+_NAME_RULE = f"must match {_NAME_PATTERN}"
 
 # Every `if_absent` spelling the service accepts, and what each one means. Published in the
 # parameter's description and imported by app._condition, so the documented set and the
@@ -451,7 +452,7 @@ _UNROUTABLE_PATH = _plain(
 )
 
 _BAD_BODY = _plain(
-    f"Malformed request: a name that is not {_NAME_RULE}, a body that is not a JSON "
+    f"Malformed request: a name that does not match {_NAME_PATTERN}, a body that is not a JSON "
     "object, a `text`/`value` left empty by the single-line sweep, or one past the "
     "character cap. The body names the correction."
 )
@@ -1095,8 +1096,8 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                             "Written. The body confirms the key, the size and the timestamp."
                         ),
                         "400": _plain(
-                            "A malformed `did:key`, signature or nonce, a name that is "
-                            f"not {_NAME_RULE}, a value left empty by the single-line "
+                            "A malformed `did:key`, signature or nonce, a name that does "
+                            f"not match {_NAME_PATTERN}, a value left empty by the single-line "
                             "sweep, or a namespace that does not take signed writes."
                         ),
                         "403": _plain(
