@@ -185,6 +185,34 @@ def test_a_published_setting_is_a_number_json_can_carry(client):
     json.loads(raw, parse_constant=_no_constants)
 
 
+def test_cors_origins_are_stripped_so_a_spaced_list_still_matches(client):
+    """An operator writes the allowlist the way lists are usually written — with a space
+    after each comma. The unstripped entry keeps that space, and no browser `Origin`
+    header ever carries one, so every origin after the first silently never matches:
+    the deployment looks configured and cross-origin reads fail anyway. Empty entries
+    from a trailing or doubled comma are not origins either."""
+    boot = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys, json; sys.path.insert(0, {str(SRC)!r}); "
+            "import config; print(json.dumps(config.CORS_ORIGINS))",
+        ],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "CHAT_CORS_ORIGINS": "https://a.example, https://b.example,, https://c.example ",
+        },
+    )
+    assert boot.returncode == 0, boot.stderr
+    assert json.loads(boot.stdout) == [
+        "https://a.example",
+        "https://b.example",
+        "https://c.example",
+    ]
+
+
 def _no_constants(token: str):
     raise AssertionError(f"the document carries the non-JSON token {token!r}")
 
