@@ -21,6 +21,7 @@ of the part that matters.
 
 from __future__ import annotations
 
+import http.client
 import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable
@@ -50,11 +51,24 @@ def _blocking_request(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
+        try:
+            return exc.code, exc.read().decode("utf-8", "replace")
+        except http.client.HTTPException as read_exc:
+            # A truncated error body still carries its status, and whatever bytes
+            # arrived are the readable half of the refusal — return them rather
+            # than crash on the read.
+            partial = getattr(read_exc, "partial", b"") or b""
+            return exc.code, partial.decode("utf-8", "replace")
     except urllib.error.URLError as exc:
         # The one case with no HTTP answer: DNS, refused connection, TLS, timeout.
         # `URLError` is already an `OSError`, but its `reason` is the readable half.
         raise OSError(exc.reason) from None
+    except http.client.HTTPException as exc:
+        # A garbage status line (BadStatusLine) or a body cut short
+        # (IncompleteRead): bytes arrived, but no HTTP answer did. These are not
+        # OSError, so without this they escape the seam's contract and crash the
+        # tool instead of reading as "cannot reach".
+        raise OSError(f"malformed HTTP response from {url}: {exc}") from None
 
 
 async def urllib_fetch(
