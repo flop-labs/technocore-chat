@@ -318,6 +318,32 @@ def test_public_base_rejects_a_host_that_matches_only_before_a_trailing_newline(
     assert manifest.public_base("https", "example.com\n") == ""
 
 
+def test_public_base_rejects_an_authority_no_client_could_dial(client):
+    """`_HOST_RE` bounds the Host header's *shape* — charset and length — but a shape is
+    not an authority: `example.com:99999` and `example.com:0` name ports that do not
+    exist, `a..b` has an empty label, `bad-.com` ends a label on a hyphen, and
+    `999.999.999.999` is neither a hostname (an all-numeric last label must be an IPv4
+    address) nor an address. Each passed the regex and rode into `servers[0].url` and
+    the sitemap as an origin no client can dial — the documents advertising a base
+    that 404s by construction. Shape first, then the authority rules a URL parser
+    would apply."""
+    import manifest
+
+    for host in (
+        "example.com:99999",
+        "example.com:65536",
+        "example.com:0",
+        "a..b",
+        "bad-.com",
+        "a.-b.com",
+        "999.999.999.999",
+        "256.1.1.1",
+    ):
+        assert manifest.public_base("https", host) == "", host
+    for host in ("example.com:8080", "127.0.0.1:8000", "localhost", "a-b.example-1.com"):
+        assert manifest.public_base("https", host) == f"https://{host}", host
+
+
 def test_the_room_budget_is_published_where_agents_look(client):
     import app as app_module
     import store
