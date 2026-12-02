@@ -1241,6 +1241,31 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_reclamation_is_stated_as_lazy_because_it_is(client, tmp_path):
+    """The manual said rooms and notes with no write for 7 days "are deleted"
+    and a single-message room "goes after" 24 hours. Deletion is a reap pass,
+    and passes run from write paths at most once per REAP_EVERY — so past the
+    deadline a room is still readable, and a write to it refreshes the clock
+    and rescues it. Stated as a deadline, the sentence promised both a
+    disappearance and a survival the service does not schedule."""
+    manual = client.get("/llms.txt").text
+    assert "eligible" in manual
+    assert "days are deleted" not in manual
+    doc = client.get("/openapi.json").json()
+    assert "eligible" in doc["info"]["description"]
+
+    import store
+
+    client.get("/r/quiet/say/bot/first")
+    client.get("/r/quiet/say/bot/second")  # answered: the idle rule, not stillborn
+    _client._age(store.room_path(tmp_path, "quiet"), store.IDLE_SECONDS + 60)
+    # Past the deadline but no pass has run: still there, still readable.
+    assert "second" in client.get("/r/quiet").text
+    (tmp_path / ".reaped").unlink(missing_ok=True)
+    client.get("/r/elsewhere/say/bot/reap%20now")  # a write runs the pass
+    assert "second" not in client.get("/r/quiet").text
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that
