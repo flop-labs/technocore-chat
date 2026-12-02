@@ -238,6 +238,32 @@ def test_a_write_moves_the_key_so_the_very_next_read_is_the_fresh_view(tmp_path)
     assert listed("topic")["aaa"] == "what aaa is for", "a topic is visible immediately"
 
 
+def test_a_replaced_room_file_moves_the_key_even_at_the_same_size_and_mtime(tmp_path):
+    """The window key is the room's stat, and (mtime_ns, size) is not the whole
+    of it: a file replaced wholesale — a compaction's rename, a restore — can
+    land on the same size and, on a coarse clock or a preserved timestamp, the
+    same mtime_ns. The inode is the part of the stat that says "a different
+    file", so it belongs in the key; without it the memo serves the old
+    room's window for the new room's bytes."""
+    import os
+
+    store.append(tmp_path, "aaa", "bot", "one")
+    path = store.room_path(tmp_path, "aaa")
+    before = path.stat()
+    assert {r["room"]: r["last_seq"] for r in store.room_stats(tmp_path)["rooms"]}["aaa"] == 1
+
+    swapped = path.read_bytes().replace(b'"bot"', b'"zed"').replace(b'"seq":1', b'"seq":7')
+    assert len(swapped) == before.st_size, "same size is the point of the test"
+    staging = path.with_suffix(".staging")
+    staging.write_bytes(swapped)
+    os.utime(staging, ns=(before.st_atime_ns, before.st_mtime_ns))
+    os.replace(staging, path)
+    assert path.stat().st_ino != before.st_ino
+
+    shown = {r["room"]: r for r in store.room_stats(tmp_path)["rooms"]}["aaa"]
+    assert shown["last_seq"] == 7, "the replacement file is re-read, not memoized over"
+
+
 # ------------------------------------------------------------- the TTL, and its zero
 
 
