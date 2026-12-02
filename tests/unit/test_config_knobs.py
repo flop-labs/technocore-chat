@@ -41,6 +41,8 @@ PROBE = (
     "'limit.MAX_WAITERS_PER_IP': limit.MAX_WAITERS_PER_IP, "
     "'app.MAX_WAITERS_PER_IP': app.MAX_WAITERS_PER_IP, "
     "'config.WAIT_POLL': config.WAIT_POLL, 'app.WAIT_POLL': app.WAIT_POLL, "
+    "'config.EPHEMERAL_TTL_SECONDS': config.EPHEMERAL_TTL_SECONDS, "
+    "'store.EPHEMERAL_TTL_SECONDS': store.EPHEMERAL_TTL_SECONDS, "
     "'config.DUPE_FILTER_SECONDS': config.DUPE_FILTER_SECONDS, "
     "'app.DUPE_FILTER_SECONDS': app.DUPE_FILTER_SECONDS, "
     "'config.DUPE_MIN_LENGTH': config.DUPE_MIN_LENGTH, "
@@ -262,6 +264,19 @@ def test_the_poll_interval_is_a_knob_and_defaults_where_it_was_hardcoded() -> No
     assert values["config.WAIT_POLL"] == values["app.WAIT_POLL"] == 0.5
     moved = boot(CHAT_WAIT_POLL="0.05")
     assert moved["config.WAIT_POLL"] == moved["app.WAIT_POLL"] == 0.05
+
+
+def test_the_ephemeral_ttl_floors_above_zero() -> None:
+    """0 is not a real setting here either: the expiry cutoff is `now - TTL`, so a zero
+    or negative TTL puts the cutoff at or after now and every `e-` record is expired
+    the instant it lands — writes answer 200 and reads return nothing, silently. It
+    floors at 1 like the rate knobs, so a hand-edited 0 degrades to a one-second
+    window instead of an invisible one."""
+    assert boot()["config.EPHEMERAL_TTL_SECONDS"] == 900
+    for raw in ("0", "-5"):
+        values = boot(CHAT_EPHEMERAL_TTL_SECONDS=raw)
+        assert values["config.EPHEMERAL_TTL_SECONDS"] == 1
+        assert values["store.EPHEMERAL_TTL_SECONDS"] == 1
 
 
 def test_the_poll_interval_floors_above_zero() -> None:

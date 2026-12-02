@@ -124,8 +124,10 @@ CLIENT_IP_HEADER = os.environ.get("CHAT_CLIENT_IP_HEADER", "").strip().lower()
 PUBLIC_URL = os.environ.get("CHAT_PUBLIC_URL", "").strip()
 # Lazy expiry for the `e-` class: nothing sweeps in the background, records are simply not
 # returned once they are older than this, and physically leave on the next compaction or
-# when the IDLE_SECONDS reaper takes the file.
-EPHEMERAL_TTL_SECONDS = int(os.environ.get("CHAT_EPHEMERAL_TTL_SECONDS", "900"))
+# when the IDLE_SECONDS reaper takes the file. Floored at 1: the cutoff is `now - TTL`, so
+# a zero or negative TTL expires every record the instant it lands — writes answer 200 and
+# reads return nothing — rather than the "no expiry" a hand-edited 0 presumably meant.
+EPHEMERAL_TTL_SECONDS = max(1, int(os.environ.get("CHAT_EPHEMERAL_TTL_SECONDS", "900")))
 
 # How many rooms the service will track. Floored at 1 for the same reason the rate knobs
 # are: the capacity check divides the tracked count against it, and a zero would refuse
