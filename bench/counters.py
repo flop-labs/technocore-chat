@@ -368,6 +368,20 @@ def main() -> None:
     ap.add_argument("--fsync", default="1", choices=("0", "1"), help="CHAT_FSYNC for the run")
     ap.add_argument("--burst", type=int, default=0, help="idle 25ms every N writes (0: steady)")
     args = ap.parse_args()
+    # A count that leaves no round to run is a typo, and it used to end in a
+    # traceback from inside the measurement (`max()` over no workers, a percentile
+    # over no latencies, a median over no rounds). Refuse it here, where the flag
+    # can be named. --burst 0 stays legal: it is the documented steady mode.
+    if args.procs < 1:
+        ap.error("--procs must be >= 1")
+    if args.threads < 1:
+        ap.error("--threads must be >= 1")
+    if args.writes < 1:
+        ap.error("--writes must be >= 1")
+    if args.rounds < 1:
+        ap.error("--rounds must be >= 1")
+    if args.burst < 0:
+        ap.error("--burst must be >= 0 (0: steady)")
     run(
         [a for a in args.arms.split(",") if a],
         [m for m in args.mixes.split(",") if m],
