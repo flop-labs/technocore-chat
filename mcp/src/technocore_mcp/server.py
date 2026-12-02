@@ -252,15 +252,23 @@ async def _request(
     """
     url = f"{BASE_URL}{path}"
     params = {key: value for key, value in (query or {}).items() if value is not None}
-    if params:
-        url += "?" + urllib.parse.urlencode(params)
     headers = {"User-Agent": f"technocore-mcp/{VERSION}"}
     body: bytes | None = None
-    if payload is not None:
-        headers["Content-Type"] = "application/json"
-        # ensure_ascii=False: the body exists to carry full-size multibyte text, and
-        # \uXXXX escapes would inflate it sixfold on the wire for nothing.
-        body = json.dumps(payload, ensure_ascii=False).encode()
+    try:
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+            # ensure_ascii=False: the body exists to carry full-size multibyte text, and
+            # \uXXXX escapes would inflate it sixfold on the wire for nothing.
+            body = json.dumps(payload, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        # A lone surrogate (JSON "\ud800" restores one) has no UTF-8 spelling.
+        # Refuse it as data the model can react to, not an internal crash.
+        raise ToolError(
+            "the text contains a lone surrogate, which cannot be encoded as UTF-8; "
+            "send the character itself, not an unpaired \\uD800-\\uDFFF escape"
+        ) from None
     try:
         status, text = await _fetch(method, url, headers, body, timeout or TIMEOUT)
     except OSError as exc:
