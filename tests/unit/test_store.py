@@ -848,6 +848,21 @@ def test_reaper_spares_active_files_and_throttles_itself(tmp_path, monkeypatch):
     assert not store.room_path(tmp_path, "other").exists()  # now it is
 
 
+def test_a_broken_reap_marker_skips_the_pass_instead_of_failing_the_write(tmp_path):
+    """Reaping is housekeeping riding on the write path: the marker's stat,
+    touch and lock are the throttle, not the write. A marker lock that
+    cannot be opened — here a directory squatting on the sidecar name —
+    used to raise IsADirectoryError out of `_reap` (only BlockingIOError
+    was caught) and fail the append it was only supposed to tidy up after.
+    A marker failure skips the pass; the write lands."""
+    import store
+
+    (tmp_path / ".reaped.lock").mkdir()
+    assert store.append(tmp_path, "active", "bot", "first")["seq"] == 1
+    store.note_set(tmp_path, "ns", "k", "v")
+    assert store.note_get(tmp_path, "ns", "k") == "v"
+
+
 def test_engagement_flags_a_room_only_one_nick_ever_wrote_in(tmp_path):
     """The Moltbook 93.5% analog: nobody ever answered, so every message is unanswered."""
     import store

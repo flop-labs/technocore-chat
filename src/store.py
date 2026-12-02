@@ -1891,18 +1891,20 @@ def _reap(root: Path) -> None:
     """
     marker = root / ".reaped"
     now = time.time()
-    try:
+    with suppress(OSError):
         if now - marker.stat().st_mtime < REAP_EVERY:
             return
-    except FileNotFoundError:
-        pass
-    root.mkdir(parents=True, exist_ok=True)
-    marker.touch()
     try:
+        root.mkdir(parents=True, exist_ok=True)
+        marker.touch()
         with _locked(marker, nb=True):
             _reap_pass(root, now)
-    except BlockingIOError:
-        return  # a pass is already running in another worker; nothing here waits for it
+    except OSError:
+        # BlockingIOError: a pass is already running in another worker. Any
+        # other marker failure is the same answer — reaping is housekeeping
+        # riding on a write, so a marker that cannot be armed or locked
+        # skips the pass instead of failing the write it tidies after.
+        return
 
 
 def _reap_pass(root: Path, now: float) -> None:
