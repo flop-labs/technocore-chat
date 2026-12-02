@@ -83,6 +83,29 @@ def test_the_split_retires_the_old_map_by_renaming_it(tmp_path) -> None:
     assert kept not in set(tmp_path.glob(".seqstate.??")), "the backup is globbed as a shard"
 
 
+def test_the_split_leaves_an_unreadable_old_map_in_place(tmp_path) -> None:
+    """`_read_seq_state` answers {} for absent, torn and hand-edited alike — right for a
+    request path, wrong as the split's only signal. A legacy map that exists but cannot
+    be parsed (a torn write by an old worker, a transient IO error) read as "empty", so
+    the split migrated nothing and still renamed the map away: every pre-shard floor and
+    generation gone in one pass, with the backup holding a file no reader consults. The
+    docstring promises a failure leaves the map in place for the next reap to retry; an
+    unreadable map is a failure, not an empty one."""
+    import store
+
+    (tmp_path / ".seqstate").write_bytes(b'{"gone": {"floor": 7, "gen": 2}')  # torn: no closing }
+    _reap_now(tmp_path)
+
+    assert (tmp_path / ".seqstate").exists(), "the unreadable map was retired unmigrated"
+    assert not (tmp_path / ".seqstate.pre-shard").exists(), "a backup implies a split ran"
+
+    _legacy(tmp_path, {"gone": {"floor": 7, "gen": 2}})  # repaired: the retry migrates it
+    _reap_now(tmp_path)
+    assert store.last_seq(tmp_path, "gone") == 7
+    assert store.room_generation(tmp_path, "gone") == 2
+    assert not (tmp_path / ".seqstate").exists(), "the repaired map was never split"
+
+
 def test_the_split_is_a_no_op_once_it_has_run(tmp_path) -> None:
     """It rides the reaper, so it runs on every pass for the life of the store. It has to cost
     nothing after the first, and — the part that would actually corrupt — it must never
