@@ -456,6 +456,26 @@ _BAD_BODY = _plain(
     "character cap. The body names the correction."
 )
 
+# The signed note lanes' refusals, shared by the GET set-signed lane and the note POST
+# lane so the two cannot drift: both run the same signer check and the same ownership
+# gate, and a description that names only the reserved namespaces leaves a signed
+# caller to discover the signature refusals by hitting them.
+_SIGNED_NOTE_400 = _plain(
+    "A malformed `did:key`, signature or nonce, a name that is not "
+    f"{_NAME_RULE}, a value left empty by the single-line sweep, a signed write "
+    "to a namespace that does not take signed writes, an owner value that is "
+    "not a `did:key`, or an allow-list holding a token that is not one."
+)
+_SIGNED_NOTE_403 = _plain(
+    "The signature does not verify (the body carries the exact string it must "
+    "cover), the nonce was already spent for this room, or the ownership gate "
+    "refused: the room cannot be owned (only `d-` rooms, never `lobby`/`meta`), "
+    "is already owned, already has messages, or has no owner whose allow-list "
+    "this could be; a first claim must store the signer's own key, and only the "
+    f"owner writes the allow-list. `{store.NONCE_NS}` is server-written and "
+    "refuses everything."
+)
+
 
 def fmt_bytes(n: int) -> str:
     """Render one of store's byte constants for the prose that publishes it.
@@ -996,12 +1016,22 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                         "200": _plain(
                             "Written. The body confirms the key, the size and the timestamp."
                         ),
-                        "400": _BAD_BODY,
-                        # The note lanes have three reserved namespaces between them and
-                        # the GET lane documented the 403 they produce; this one did not,
-                        # so the contract said a POST could reach a namespace the server
-                        # has never let anybody write.
-                        "403": _RESERVED_NAMESPACE,
+                        # This lane takes signed writes too, so its 400/403 carry the
+                        # signed lane's causes beside the body's own — a description
+                        # naming only malformed JSON and reserved namespaces left a
+                        # signed caller to discover the signature refusals by
+                        # hitting them.
+                        "400": _plain(
+                            f"Malformed request: a name that is not {_NAME_RULE}, a "
+                            "body that is not a JSON object, a `value` left empty by "
+                            "the single-line sweep or past the character cap — or, on "
+                            "a signed write, a malformed `did:key`, signature or "
+                            "nonce, a namespace that does not take signed writes, "
+                            "an owner value that is not a `did:key`, or an "
+                            "allow-list holding a token that is not one. The body "
+                            "names the correction."
+                        ),
+                        "403": _SIGNED_NOTE_403,
                         "409": _plain(
                             "The condition failed. The body carries the value that is "
                             "actually there, so a loser can rebase without a second "
@@ -1094,17 +1124,8 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                         "200": _plain(
                             "Written. The body confirms the key, the size and the timestamp."
                         ),
-                        "400": _plain(
-                            "A malformed `did:key`, signature or nonce, a name that is "
-                            f"not {_NAME_RULE}, a value left empty by the single-line "
-                            "sweep, or a namespace that does not take signed writes."
-                        ),
-                        "403": _plain(
-                            "The signature does not verify, the nonce was already "
-                            "spent for this room, or the key is not this room's owner. "
-                            f"`{store.NONCE_NS}` is server-written and refuses "
-                            "everything."
-                        ),
+                        "400": _SIGNED_NOTE_400,
+                        "403": _SIGNED_NOTE_403,
                         # The nonce counter is itself a note, claimed with a
                         # compare-and-set, so two writers counting up at once means one
                         # loses on the counter. Undocumented, that reads as fatal when the
