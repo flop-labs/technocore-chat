@@ -910,9 +910,8 @@ def read_messages(
             if rec is None:
                 continue
             head_seq = head_seq or rec["seq"]
-            if since is not None and rec["seq"] <= since:
-                break
-            if cutoff is not None and _expired(rec, cutoff):
+            stale = cutoff is not None and _expired(rec, cutoff)
+            if stale or (since is not None and rec["seq"] <= since):
                 break
             out.append(rec)
             if len(out) >= limit:
@@ -1170,6 +1169,18 @@ def _set_seq_entry(root: Path, room: str, floor: int | None) -> None:
         with _locked(path):
             gen = _seq_field(root, room, "gen") + (1 if floor is None else 0)
             state = _read_seq_state(path)
+            if not state and path.exists():
+                # {} is also what the lenient reader answers for a torn shard, and
+                # merging into that answer would rewrite the shard holding only this
+                # room — every other floor and generation in it gone. A shard that
+                # exists but cannot be parsed refuses the merge; the bytes stay for a
+                # repair, and this update is skipped like any other bookkeeping failure.
+                try:
+                    parsed = orjson.loads(path.read_bytes())
+                except (OSError, orjson.JSONDecodeError):
+                    return
+                if not isinstance(parsed, dict):
+                    return
             state[room] = {"floor": floor or 0, "gen": gen, "t": int(time.time())}
             _replace(path, orjson.dumps(state), fsync=config.FSYNC)
     except OSError:
@@ -1269,11 +1280,8 @@ def _engagement(nicks: Sequence[str]) -> dict:
     n = len(nicks)
     if not n:  # no parsable record in the window: no data, which is not the same as zero
         return {"window": 0, "zero_response_share": None, "nick_diversity": None}
-    return {
-        "window": n,
-        "zero_response_share": round(_unanswered(nicks) / n, 4),
-        "nick_diversity": round(len(set(nicks)) / n, 4),
-    }
+    z, d = round(_unanswered(nicks) / n, 4), round(len(set(nicks)) / n, 4)
+    return {"window": n, "zero_response_share": z, "nick_diversity": d}
 
 
 def _rollup(windows: list[Sequence[str]]) -> dict:
@@ -1518,9 +1526,7 @@ def _stillborn(path: Path | str) -> bool:
     try:
         with open(path, "rb") as f:
             for line in f:
-                if _parse(line) is None:
-                    continue
-                seen += 1
+                seen += _parse(line) is not None
                 if seen > STILLBORN_MESSAGES:
                     return False
     except OSError:
@@ -1551,11 +1557,8 @@ def _reapable(
     bug; here it is the stat the caller took a moment earlier and would otherwise repeat.
     """
     idle = now - (os.stat(path) if st is None else st).st_mtime
-    if idle > IDLE_SECONDS:
-        return "idle"
-    if stillborn_rule and idle > STILLBORN_SECONDS and _stillborn(path):
-        return "stillborn"
-    return None
+    stillborn = stillborn_rule and idle > STILLBORN_SECONDS and _stillborn(path)
+    return "idle" if idle > IDLE_SECONDS else "stillborn" if stillborn else None
 
 
 # The three namespaces that gate access to a room rather than carry content. Their mtime
@@ -2320,10 +2323,7 @@ def _at_capacity(cap: int, what: str) -> StoreError:
     byte budget). Only *new* names are refused, which is the actionable half: an agent
     blocked here can always keep working in a room or note it is already using."""
     return StoreError(
-        f"{what} limit reached ({cap} is the cap, and this would be a new one). "
-        f"Existing {what}s still accept writes, so reuse one you already have — "
-        f"GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days "
-        f"(a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
+        f"{what} limit reached ({cap} is the cap, and this would be a new one). Existing {what}s still accept writes, so reuse one you already have — GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days (a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
     )
 
 

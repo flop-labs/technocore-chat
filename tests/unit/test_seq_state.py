@@ -83,6 +83,28 @@ def test_the_split_retires_the_old_map_by_renaming_it(tmp_path) -> None:
     assert kept not in set(tmp_path.glob(".seqstate.??")), "the backup is globbed as a shard"
 
 
+def test_a_torn_shard_is_not_overwritten_with_a_single_entry(tmp_path) -> None:
+    """`_set_seq_entry` merges into the shard it reads back — through the lenient reader,
+    which answers {} for a torn shard exactly as for an absent one. One torn write
+    (a crash mid-`_replace` on a store without atomic rename, a hand edit) then cost
+    every other room in the shard its floor and generation: the next reap or create
+    rewrote the shard holding only its own entry. An unreadable shard must refuse the
+    merge, leaving the bytes for a repair the lenient reader cannot perform."""
+    import store
+
+    store._set_seq_entry(tmp_path, "gone", 55)
+    shard = store._seq_state_path(tmp_path, "gone")
+    torn = shard.read_bytes()[:-1]  # drop the closing brace: present, unparseable
+    shard.write_bytes(torn)
+
+    store._set_seq_entry(tmp_path, "gone", 99)
+    assert shard.read_bytes() == torn, "the torn shard was overwritten, dropping its entries"
+
+    shard.write_bytes(torn + b"}")  # repaired: the merge lands and keeps the old floor's room
+    store._set_seq_entry(tmp_path, "gone", 99)
+    assert store.last_seq(tmp_path, "gone") == 99
+
+
 def test_the_split_is_a_no_op_once_it_has_run(tmp_path) -> None:
     """It rides the reaper, so it runs on every pass for the life of the store. It has to cost
     nothing after the first, and — the part that would actually corrupt — it must never
