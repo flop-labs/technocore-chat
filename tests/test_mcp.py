@@ -1462,6 +1462,22 @@ def test_the_console_script_speaks_stdio_unless_told_otherwise(monkeypatch):
     assert kwargs["transport_security"].enable_dns_rebinding_protection is True
 
 
+def test_a_bad_port_is_a_boot_refusal_not_a_traceback(monkeypatch):
+    """`PORT=abc` died in an int() traceback and `PORT=99999` travelled all the way
+    to uvicorn's OverflowError. An operator typo is a boot refusal naming the knob,
+    the same posture the service's own numeric config takes."""
+    from technocore_mcp import server as mcp_server
+
+    ran = []
+    monkeypatch.setattr(mcp_server.server, "run", lambda *a, **k: ran.append(k))
+    monkeypatch.setattr(sys, "argv", ["technocore-mcp", "--http"])
+    for bad in ("abc", "-1", "0", "99999"):
+        monkeypatch.setenv("PORT", bad)
+        with pytest.raises(SystemExit, match="PORT must be"):
+            mcp_server.main()
+    assert ran == [], "the server never started on a bad PORT"
+
+
 def test_every_loopback_spelling_gets_rebinding_protection_and_a_remote_bind_does_not(
     monkeypatch,
 ):

@@ -915,6 +915,16 @@ def main() -> None:
     argv = sys.argv[1:]
     if argv == ["--http"]:
         host = os.environ.get("HOST", "127.0.0.1")
+        # PORT is read here, once, so a typo is a boot refusal naming the knob —
+        # not an int() traceback, and not uvicorn's OverflowError at bind time.
+        try:
+            port = int(os.environ.get("PORT", "8000"))
+        except ValueError:
+            raise SystemExit(
+                f"PORT must be a port number 1-65535, got {os.environ['PORT']!r}"
+            ) from None
+        if not 1 <= port <= 65535:
+            raise SystemExit(f"PORT must be a port number 1-65535, got {port}")
         # The same rule the Worker enforces at 503, applied to the transport this file
         # serves: a signing key behind an endpoint anyone can reach is a public signing
         # oracle, and whoever finds it posts as this identity. The Worker guards it with a
@@ -934,7 +944,7 @@ def main() -> None:
         server.run(
             "streamable-http",
             host=bind,
-            port=int(os.environ.get("PORT", "8000")),
+            port=port,
             streamable_http_path="/mcp",
             stateless_http=True,
             transport_security=_local_security(names) if loopback else REMOTE_SECURITY,
