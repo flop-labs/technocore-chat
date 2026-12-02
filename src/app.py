@@ -1689,16 +1689,16 @@ def note_write(request: Request) -> Response:
         return limit.limited("write", RATE_WRITE, retry, text=text, max_wait=MAX_WAIT)
     p = request.path_params
     value = store.clean_text(p["value"], store.MAX_VALUE_CHARS)
+    # The condition is parsed before the gate: the gate's first-claim path
+    # empties a leftover allow-list as a side effect of checking, and a
+    # request refused for a malformed condition must not have run it.
+    condition = _condition(request.query_params)
     denied = _note_write_gate(p["ns"], p["key"], value, None)
     if denied:
         return denied
-    meta = store.note_set(config.ROOT, p["ns"], p["key"], value, *_condition(request.query_params))
-    return respond(
-        request,
-        meta,
-        f"ok {meta['ns']}/{meta['key']} {meta['bytes']}B {meta['ts']}",
-        budget_note("write", left, RATE_WRITE),
-    )
+    meta = store.note_set(config.ROOT, p["ns"], p["key"], value, *condition)
+    ok = f"ok {meta['ns']}/{meta['key']} {meta['bytes']}B {meta['ts']}"
+    return respond(request, meta, ok, budget_note("write", left, RATE_WRITE))
 
 
 def _burn_nonce(room: str, nonce: str) -> Response | None:
@@ -1740,10 +1740,10 @@ def note_write_signed(request: Request) -> Response:
     signer = _signer(p["did"], p["sig"], nonce, f"{ns}|{key}|{nonce}|{value}")
     if isinstance(signer, Response):
         return signer
+    condition = _condition(request.query_params)  # before the gate's side effects, as above
     denied = _note_write_gate(ns, key, value, signer)
     if denied:
         return denied
-    condition = _condition(request.query_params)
     denied = _burn_nonce(key, nonce)
     if denied:
         return denied

@@ -930,6 +930,48 @@ def test_a_first_claim_does_not_inherit_an_allow_list_left_by_a_reaped_owner(cli
     assert _say_signed(client, "d-bait", victim, victim_sign, "mine").status_code == 200
 
 
+def test_a_refused_condition_never_runs_the_claim_gates_side_effect(client):
+    """The first-claim gate empties a leftover allow-list as a side effect of
+    *checking* the claim. The condition used to be parsed after the gate, so
+    a claim refused for a malformed `?if_absent=maybe` (400) had already
+    emptied the list — a refused request changing state. The condition is
+    semantic input: parse and refuse it before any gate side effect runs,
+    on both note lanes."""
+    import config
+    import store
+
+    squatter, squatter_sign = _keypair(31)
+    planted, planted_sign = _keypair(32)
+    victim, victim_sign = _keypair(33)
+    assert _claim(client, "d-bait2", squatter, squatter_sign).status_code == 200
+    assert (
+        _set_signed(
+            client, "room-allow", "d-bait2", squatter, squatter_sign, planted, 2
+        ).status_code
+        == 200
+    )
+
+    _age(store.note_path(config.ROOT, store.OWNERS_NS, "d-bait2"), store.IDLE_SECONDS + 60)
+    (config.ROOT / ".reaped").unlink(missing_ok=True)
+    store._reap(config.ROOT)
+    assert client.get("/kv/room-owners/d-bait2").status_code == 404, "premise: owner reaped"
+
+    sig = victim_sign("room-owners|d-bait2|3|" + victim)
+    refused = client.get(
+        f"/kv/room-owners/d-bait2/set-signed/{victim}/{sig}/3/{victim}?if_absent=maybe"
+    )
+    assert refused.status_code == 400 and "bad if_absent" in refused.text
+    assert planted in client.get("/kv/room-allow/d-bait2").text, "the refused claim changed nothing"
+    assert client.get("/kv/room-owners/d-bait2").status_code == 404, "and claimed nothing"
+
+    # The unsigned lane has the same gate-before-condition order to fix: a
+    # first claim there is refused by the gate itself, but a malformed
+    # condition must be the refusal that answers, with no side effect either.
+    refused = client.get(f"/kv/room-owners/d-bait2/set/{victim}?if_absent=maybe")
+    assert refused.status_code == 400 and "bad if_absent" in refused.text
+    assert planted in client.get("/kv/room-allow/d-bait2").text
+
+
 def test_a_full_allow_namespace_still_takes_the_new_owners_list(client, monkeypatch):
     """Emptying the stale list must leave its slot to the new owner. Unlinking it left the
     namespace's cached count one high, so at a full `room-allow` the owner's own list was a
