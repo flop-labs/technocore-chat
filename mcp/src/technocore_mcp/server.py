@@ -603,14 +603,23 @@ async def say_signed(
     # satisfies that, so nothing is read before the write.
     minted = signing.next_nonce()
     swept = signing.sweep(text)
-    if not swept and _signer is None and did is None and sig is None and nonce is None:
-        # A no-key caller receives the exact canonical string from _resolve_signature. An
-        # empty swept body cannot pass the service's semantic check, so do not hand an
-        # external signer a challenge that is guaranteed to fail when retried unchanged.
-        raise ToolError(
-            "empty text: nothing visible was left after the single-line sweep. "
-            "Send at least one visible character."
-        )
+    if _signer is None and did is None and sig is None and nonce is None:
+        # A no-key caller receives the exact canonical string from _resolve_signature.
+        # A body the service's semantic check refuses with certainty — empty after
+        # the sweep, or past the 4096 the swept form is measured against — would
+        # make that challenge guaranteed to fail when retried unchanged, so refuse
+        # it here instead of issuing it. Signed modes still send: there the
+        # service's own refusal body is the answer that reaches the model.
+        if not swept:
+            raise ToolError(
+                "empty text: nothing visible was left after the single-line sweep. "
+                "Send at least one visible character."
+            )
+        if len(swept) > 4096:
+            raise ToolError(
+                f"text too long: {len(swept)} characters after the single-line sweep, "
+                "and the limit is 4096. Split it."
+            )
     did, sig, nonce = _resolve_signature(f"{room}|{minted}|{swept}", did, sig, nonce, minted)
     return await _post(
         f"/r/{_segment(room)}", {"did": did, "sig": sig, "nonce": str(nonce), "text": text}

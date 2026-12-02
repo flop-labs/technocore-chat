@@ -1071,6 +1071,23 @@ def test_a_partial_external_signature_is_refused_before_the_network(mcp, monkeyp
     assert "all three" in text_of(reply)
 
 
+def test_the_challenge_is_never_issued_for_a_body_that_cannot_land(mcp):
+    """Challenge mode hands an external signer the exact canonical to sign,
+    so a body the service refuses with certainty makes that challenge a
+    guaranteed failure. The empty-after-sweep case was already refused
+    locally; an overlong body was not — a 4097-character text got a
+    canonical, a signature, and a 400 on retry. Both refusals now precede
+    the challenge. Signed modes are unchanged: there the service's own
+    refusal body is the answer (see the configured-key test below)."""
+    assert mcp.module._signer is None
+    sent_before = len(mcp.sent)
+    for text, expected in (("​​", "empty text"), ("x" * 4097, "text too long")):
+        reply = mcp.call("say_signed", {"room": "lobby", "text": text})
+        assert reply.is_error is True and expected in text_of(reply), text[:20]
+        assert "must cover exactly" not in text_of(reply), text[:20]
+    assert len(mcp.sent) == sent_before, "a refused body sends nothing"
+
+
 def test_with_no_key_and_no_signature_the_error_is_the_challenge(mcp):
     """The two-step external flow: the refusal carries the exact canonical string and a
     usable nonce, so an out-of-band signer needs nothing else to produce the retry."""
