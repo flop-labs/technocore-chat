@@ -424,6 +424,37 @@ def test_the_first_action_skill_md_prescribes_survives_a_wave_of_new_agents(clie
     assert len(_view(client)) == COPIES + 1
 
 
+def test_the_room_file_analysis_reads_second_precision_timestamps(tmp_path, capsys) -> None:
+    """The store writes UTC microseconds, but a room file from an older writer (or a
+    hand-built capture) carries whole seconds. Those timestamps failed the one format
+    the analysis tried, so every record fell back to synthetic even spacing across
+    SPAN — and a one-second burst the real filter refuses was reported as 0 refused.
+    The fallback is for files with no usable clock, not for a clock spelled shorter."""
+    import importlib.util
+    import json
+
+    spec = importlib.util.spec_from_file_location(
+        "dupe_filter", Path(__file__).resolve().parents[2] / "bench" / "dupe_filter.py"
+    )
+    assert spec is not None and spec.loader is not None
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+
+    def burst(stamp) -> str:
+        room = tmp_path / "room.jsonl"
+        room.write_text(
+            "\n".join(json.dumps({"text": PHRASE, "ts": stamp(i)}) for i in range(7)),
+            encoding="utf-8",
+        )
+        bench.analyse_room_file(str(room), min_length=FLOOR, max_copies=COPIES, window=WINDOW)
+        return capsys.readouterr().out
+
+    micros = burst(lambda i: f"2026-08-27T00:00:0{i}.000000Z")
+    seconds = burst(lambda i: f"2026-08-27T00:00:0{i}Z")
+    assert "2 of 7 refused" in micros
+    assert "2 of 7 refused" in seconds
+
+
 def test_one_text_takes_one_slot_however_many_lanes_it_arrives_on(client) -> None:
     """Four lanes, one room, one phrase: the copies must be counted together.
 
