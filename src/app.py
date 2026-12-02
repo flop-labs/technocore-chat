@@ -1358,11 +1358,15 @@ def room_say(request: Request) -> Response:
     left, retry = take(request, "write", RATE_WRITE)
     if retry:
         return limit.limited("write", RATE_WRITE, retry, text=text, max_wait=MAX_WAIT)
-    room = request.path_params["room"]
-    denied = _room_write_gate(request, room, None)
-    if denied:
+    room = store.valid_name(request.path_params["room"])
+    nick = store.valid_name(request.path_params["nick"])
+    # One refusal order on every room write lane: input validity (400), then the
+    # gate (403), then the duplicate check (422), then the append's own refusals.
+    # This lane used to reach the duplicate check first, so a malformed duplicate
+    # read as a 422 here and as a 400 on the POST lane.
+    body = store.clean_text(request.path_params["text"])
+    if (denied := _room_write_gate(request, room, None)) is not None:
         return denied
-    nick, body = request.path_params["nick"], request.path_params["text"]
     with _dupe_slot(room, body) as refused:
         if refused:
             return _dupe_refusal(request, room)
@@ -1386,13 +1390,12 @@ def room_say_signed(request: Request) -> Response:
     if retry:
         return limit.limited("write", RATE_WRITE, retry, text=text, max_wait=MAX_WAIT)
     p = request.path_params
-    room, nonce = p["room"], p["nonce"]
+    room, nonce = store.valid_name(p["room"]), p["nonce"]
     body = store.clean_text(p["text"])  # sweep first: the signature covers what is stored
     signer = _signer(p["did"], p["sig"], nonce, f"{room}|{nonce}|{body}")
     if isinstance(signer, Response):
         return signer
-    denied = _room_write_gate(request, room, signer)
-    if denied:
+    if (denied := _room_write_gate(request, room, signer)) is not None:
         return denied
     with _dupe_slot(room, body) as refused:
         if refused:
@@ -1469,7 +1472,7 @@ async def room_post(request: Request) -> Response:
     payload = await read_json(request)
     if isinstance(payload, Response):
         return payload
-    room = request.path_params["room"]
+    room = store.valid_name(request.path_params["room"])
     # Every field the body schema publishes as a string is read through _field, so the type
     # the document promises is the type the handler gets — the credentials included, which
     # were `str()`-coerced here for the same reason `from`/`text` were (#427).
@@ -1490,11 +1493,13 @@ async def room_post(request: Request) -> Response:
     # never had this problem: they are `def`, and Starlette already runs a sync endpoint in
     # a threadpool. This puts the POST lanes where the GET lanes always were.
     def write() -> Response:
-        denied = _room_write_gate(request, room, signer)
-        if denied:
+        # Input validity before the gate, as on every lane (see room_say).
+        nick = _field(payload, "from", is_name=True) if signer is None else ""
+        if signer is None:
+            store.clean_text(sent)
+        if (denied := _room_write_gate(request, room, signer)) is not None:
             return denied
         if signer is None:
-            nick = _field(payload, "from", is_name=True)
             with _dupe_slot(room, sent) as refused:
                 if refused:
                     return _dupe_refusal(request, room)

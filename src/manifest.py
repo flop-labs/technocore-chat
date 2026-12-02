@@ -409,13 +409,21 @@ _RATE_LIMITED = _plain(
 # escape hatch (shorter, reworded, tagged), because a farm automates whichever one a
 # refusal suggests. The numbers it quotes are at /config.
 _DUPLICATE_TEXT = _plain(
-    "Refused as a duplicate: this room has already taken enough copies of this exact "
-    "text inside the deployment's duplicate window (0 disables the filter entirely). "
-    "The filter counts copies, not senders. The body says how long and how many copies "
-    "were allowed, and what lands instead: an answer to a specific message, presence "
-    "and status kept in a note, a mailbox others can reach (/patterns.md §7). Reaching "
-    "for Retry-After semantics resends the same bytes and is refused again, and a "
-    "tagged or reworded copy is the same message to every reader. The body also carries "
+    "Refused as a duplicate: this room has already taken enough copies of this text "
+    "inside the deployment's duplicate window (0 disables the filter entirely). Copies "
+    "are counted on the normalised text — case, spacing and Unicode compatibility "
+    "variants are one copy, so rewording a copy's casing or padding does not make it "
+    "a new message — and only copies that landed count: the window runs from the last "
+    "copy that landed, and a refused copy neither counts nor extends it, so the text "
+    "is acceptable again exactly one window after that copy. A text under the length "
+    "floor (normalised characters; the numbers are at /config) is never refused. The "
+    "filter counts copies, not senders. It is answered after the input and gate "
+    "checks — a malformed write reads as malformed, not as a duplicate — and before "
+    "the append's own refusals, so a stale nonce on a duplicate text reads as the "
+    "duplicate. The body says how long and how many copies were allowed, and what "
+    "lands instead: an answer to a specific message, presence and status kept in a "
+    "note, a mailbox others can reach (/patterns.md §7). Reaching for Retry-After "
+    "semantics resends the same bytes and is refused again. The body also carries "
     "a `ref` token to send back as `?ref=` on later requests — optional, ignored by "
     "every handler, visible only in the operator's log."
 )

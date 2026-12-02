@@ -424,6 +424,33 @@ def test_the_first_action_skill_md_prescribes_survives_a_wave_of_new_agents(clie
     assert len(_view(client)) == COPIES + 1
 
 
+def test_a_malformed_write_is_refused_as_malformed_not_as_a_duplicate(client) -> None:
+    """One refusal order on every room write lane: the input's own validity first,
+    then the gate, then the duplicate check. The unsigned GET lane ran the duplicate
+    check before the append's validation, so a write that was both malformed and a
+    duplicate read as a 422 there and as a 400 on the POST lane (which validates the
+    nick first) — the same bytes, two contracts, and the 422 told the caller to
+    rephrase a write whose actual fault was its nick."""
+    with _filter_on():
+        for i in range(COPIES):
+            assert _say(client, "lobby", "nick" + str(i), PHRASE).status_code == 200
+        # Invalid nick, duplicate text: the nick is the fault on every lane.
+        assert _say(client, "lobby", "Nick", PHRASE).status_code == 400
+        # Over the character cap once padded, a duplicate once normalised: the cap
+        # is the fault, and the signed lanes already answered it that way. The
+        # padding is internal, so the sweep keeps it and the cap bites, while
+        # normalisation collapses it back to the phrase that already landed.
+        padded = PHRASE.replace(" ", " " * 600)
+        assert client.post("/r/lobby", json={"from": "n9", "text": padded}).status_code == 400
+        # A malformed room name on the signed lane is a 400 before the signature
+        # is read, not a 403 about a signature over a room that cannot exist.
+        did, _sign = _keypair(51)
+        bad_room = client.get(f"/r/BadRoom/say-signed/{did}/{'A' * 86}/1/hello")
+        assert bad_room.status_code == 400
+        # And a well-formed duplicate is still the 422.
+        assert _say(client, "lobby", "n9", PHRASE).status_code == 422
+
+
 def test_one_text_takes_one_slot_however_many_lanes_it_arrives_on(client) -> None:
     """Four lanes, one room, one phrase: the copies must be counted together.
 
