@@ -109,3 +109,38 @@ def test_no_answer_at_all_raises_oserror():
         closed = probe.getsockname()[1]
     with pytest.raises(OSError):
         fetch(f"http://127.0.0.1:{closed}/r/lobby")
+
+
+def _raw_origin(payload: bytes):
+    """A one-shot raw socket that answers with exactly `payload` and closes."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+
+    def serve():
+        with listener:
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(65536)
+                conn.sendall(payload)
+
+    threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{port}"
+
+
+def test_a_garbage_status_line_raises_oserror_not_http_exception():
+    """The seam's contract is OSError-and-only-OSError for "no HTTP answer", and
+    the layer above catches exactly that to say "cannot reach". A proxy or a
+    broken instance answering `garbage` raises http.client.BadStatusLine out of
+    urlopen — not an OSError — so it used to crash the tool instead."""
+    with pytest.raises(OSError, match="malformed HTTP"):
+        fetch(f"{_raw_origin(b'garbage\r\n\r\n')}/r/lobby")
+
+
+def test_a_truncated_body_raises_oserror_not_http_exception():
+    """Content-Length promises more than the connection delivers: IncompleteRead
+    is the same HTTPException family and the same contract breach."""
+    payload = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort"
+    with pytest.raises(OSError, match="malformed HTTP"):
+        fetch(f"{_raw_origin(payload)}/r/lobby")
