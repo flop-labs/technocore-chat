@@ -164,6 +164,38 @@ def test_the_byte_budget_binds_at_the_cap_and_not_one_byte_past_it(tmp_path, mon
     assert store._ring_limit(tmp_path) == store.RESERVED_ROOM_BYTES
 
 
+def test_a_file_reaped_mid_scan_counts_in_neither_total(tmp_path, monkeypatch):
+    """`_scan` counted a file before stat-ing it, so a room reaped between the
+    readdir and the stat landed in the count but not the bytes — the two totals
+    the caps compare against disagreed about whether the room existed, and the
+    rebuilt count file persisted the phantom until the next rebuild.
+    """
+    import store
+
+    class Entry:
+        def __init__(self, name, size=None):
+            self.name, self.path, self._size = name, str(tmp_path / name), size
+
+        def is_dir(self):
+            return False
+
+        def stat(self):
+            if self._size is None:
+                raise FileNotFoundError(self.path)  # reaped after the readdir
+            return os.stat_result((0, 0, 0, 0, 0, 0, self._size, 0, 0, 0))
+
+    class Scan:
+        def __enter__(self):
+            return iter([Entry("gone.jsonl"), Entry("kept.jsonl", 7)])
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(os, "scandir", lambda d: Scan())
+    assert store._scan(tmp_path, ".jsonl", True) == (1, 7), "the vanished file is in neither total"
+    assert store._scan(tmp_path, ".jsonl", False) == (2, 0), "unsized scans still count names"
+
+
 def test_a_capacity_refusal_carries_the_numbers_a_caller_acts_on(tmp_path, monkeypatch):
     """These bodies are the service's answer to "now what", and the actionable part is the
     figures: the cap that was hit, and how full the disk is against how big it was sized.
