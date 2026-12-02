@@ -828,6 +828,36 @@ def test_notes_per_namespace_are_capped(tmp_path, monkeypatch):
     assert store.note_get(tmp_path, "ns", "a") == "overwrite is fine"
 
 
+def test_a_failed_namespace_count_write_gives_the_global_reservation_back(tmp_path, monkeypatch):
+    """`_count_new_note` moves two count files: the global one, then the
+    namespace's. The second write failing used to leave the first moved —
+    a reservation for a create that never happened, holding the global
+    count one above the disk until the next reap settled it. The move is
+    one reservation in two files, so a failure in the second gives the
+    first back before the error propagates."""
+    import store
+
+    store.note_set(tmp_path, "ns", "k1", "v1")
+    before = store._note_count(tmp_path)
+    real_write = store._write_note_count
+    ns_dir = store._note_ns_dir(tmp_path, "ns")
+
+    def fail_the_namespace_write(root, total, size, name=store.NOTES_FILE):
+        if root == ns_dir:
+            raise OSError("No space left on device")
+        return real_write(root, total, size, name=name)
+
+    monkeypatch.setattr(store, "_write_note_count", fail_the_namespace_write)
+    with pytest.raises(OSError):
+        store.note_set(tmp_path, "ns", "k2", "v")
+    assert store._note_count(tmp_path) == before, "the global reservation leaked"
+    assert store.note_get(tmp_path, "ns", "k2") is None, "the refused create wrote nothing"
+
+    monkeypatch.undo()
+    store.note_set(tmp_path, "ns", "k2", "v")
+    assert store._note_count(tmp_path) == before + 1, "the retry counts exactly once"
+
+
 def test_reaper_spares_active_files_and_throttles_itself(tmp_path, monkeypatch):
     import store
 

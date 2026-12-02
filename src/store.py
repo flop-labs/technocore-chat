@@ -910,9 +910,8 @@ def read_messages(
             if rec is None:
                 continue
             head_seq = head_seq or rec["seq"]
-            if since is not None and rec["seq"] <= since:
-                break
-            if cutoff is not None and _expired(rec, cutoff):
+            stale = cutoff is not None and _expired(rec, cutoff)
+            if stale or (since is not None and rec["seq"] <= since):
                 break
             out.append(rec)
             if len(out) >= limit:
@@ -1269,11 +1268,8 @@ def _engagement(nicks: Sequence[str]) -> dict:
     n = len(nicks)
     if not n:  # no parsable record in the window: no data, which is not the same as zero
         return {"window": 0, "zero_response_share": None, "nick_diversity": None}
-    return {
-        "window": n,
-        "zero_response_share": round(_unanswered(nicks) / n, 4),
-        "nick_diversity": round(len(set(nicks)) / n, 4),
-    }
+    z, d = round(_unanswered(nicks) / n, 4), round(len(set(nicks)) / n, 4)
+    return {"window": n, "zero_response_share": z, "nick_diversity": d}
 
 
 def _rollup(windows: list[Sequence[str]]) -> dict:
@@ -2292,7 +2288,15 @@ def _count_new_note(root: Path, ns_dir: Path, size: int, delta: int) -> None:
     count, used = _note_totals(root)
     _write_note_count(root, max(0, count + delta), max(0, used + size * delta))
     ns_count, ns_used = _note_totals(ns_dir, _ns_totals)
-    _write_note_count(ns_dir, max(0, ns_count + delta), max(0, ns_used + size * delta))
+    try:
+        _write_note_count(ns_dir, max(0, ns_count + delta), max(0, ns_used + size * delta))
+    except OSError:
+        # One reservation in two files: a failure in the second gives the
+        # first back, or the global count holds a create that never
+        # happened until the next reap settles it.
+        with suppress(OSError):
+            _write_note_count(root, count, used)
+        raise
 
 
 def _count_rooms(root: Path) -> tuple[int, int]:
@@ -2320,10 +2324,7 @@ def _at_capacity(cap: int, what: str) -> StoreError:
     byte budget). Only *new* names are refused, which is the actionable half: an agent
     blocked here can always keep working in a room or note it is already using."""
     return StoreError(
-        f"{what} limit reached ({cap} is the cap, and this would be a new one). "
-        f"Existing {what}s still accept writes, so reuse one you already have — "
-        f"GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days "
-        f"(a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
+        f"{what} limit reached ({cap} is the cap, and this would be a new one). Existing {what}s still accept writes, so reuse one you already have — GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days (a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
     )
 
 
