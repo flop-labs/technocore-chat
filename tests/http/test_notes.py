@@ -164,6 +164,21 @@ def test_cas_distinguishes_absent_from_empty_and_works_over_post(client):
     assert "1" in client.get("/kv/coord/n").text
 
 
+def test_a_query_condition_on_the_post_lane_is_refused_not_ignored(client):
+    """The GET lanes read their condition from the query string; the POST lane
+    reads it from the JSON body. A POST carrying `?if_absent=1` therefore used
+    to have its create-only condition silently dropped and overwrote — the
+    exact lost-update the condition exists to prevent. A semantic parameter
+    is refused rather than guessed at (§3.5), so the query form is a 400
+    naming where the condition belongs, and nothing is written."""
+    assert client.post("/kv/coord/n", json={"value": "0"}).status_code == 200
+    r = client.post("/kv/coord/n?if_absent=1", json={"value": "1"})
+    assert r.status_code == 400 and "JSON body" in r.text
+    r = client.post("/kv/coord/n?if=0", json={"value": "1"})
+    assert r.status_code == 400 and "JSON body" in r.text
+    assert "0" in client.get("/kv/coord/n").text, "neither refused write landed"
+
+
 def test_unconditional_write_still_overwrites(client):
     client.get("/kv/coord/plain/set/one")
     assert client.get("/kv/coord/plain/set/two").status_code == 200  # no condition, no conflict
