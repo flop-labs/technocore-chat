@@ -1241,6 +1241,36 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_signed_note_lanes_document_their_signature_refusals(client):
+    """The note POST lane takes signed writes, but its 400 said only "malformed
+    request" and its 403 only "reserved namespace" — neither named the refusals a
+    signed caller actually meets: a signature that does not verify, a spent nonce,
+    a room that cannot be owned or already is. A client reading the contract
+    learns those exist only by hitting them. Both signed note lanes now enumerate
+    the gate's causes, and the live lane answers the documented 403."""
+    doc = client.get("/openapi.json").json()
+    post = doc["paths"]["/kv/{ns}/{key}"]["post"]["responses"]
+    get = doc["paths"]["/kv/{ns}/{key}/set-signed/{did}/{sig}/{nonce}/{value}"]["get"]["responses"]
+    for responses in (post, get):
+        assert "signature does not verify" in responses["403"]["description"]
+        assert "nonce" in responses["403"]["description"]
+        assert "cannot be owned" in responses["403"]["description"]
+        assert "did:key" in responses["400"]["description"]
+        assert "allow-list" in responses["400"]["description"]
+
+    # The documented refusal is the live one: a well-formed DID with a signature
+    # over the wrong string is a 403 naming the string it must cover.
+    import _client
+
+    did, _sign = _client._keypair(41)
+    refused = client.post(
+        "/kv/room-owners/d-room",
+        json={"value": did, "did": did, "sig": "A" * 85 + "A", "nonce": "1"},
+    )
+    assert refused.status_code == 403
+    assert "signature does not verify" in refused.text
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that
