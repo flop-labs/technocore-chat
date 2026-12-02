@@ -910,9 +910,8 @@ def read_messages(
             if rec is None:
                 continue
             head_seq = head_seq or rec["seq"]
-            if since is not None and rec["seq"] <= since:
-                break
-            if cutoff is not None and _expired(rec, cutoff):
+            stale = cutoff is not None and _expired(rec, cutoff)
+            if stale or (since is not None and rec["seq"] <= since):
                 break
             out.append(rec)
             if len(out) >= limit:
@@ -1235,14 +1234,21 @@ def room_window(root: Path, room: str) -> tuple[int, list[str]]:
     """
     nicks: list[str] = []
     top = 0
+    cutoff = _cutoff(room)
     path = room_path(root, room)
     with suppress(FileNotFoundError), path.open("rb") as f:
         for raw in reverse_lines(f, max_bytes=WINDOW_BYTES):
             rec = _parse(raw)
             if rec is None:
                 continue
-            if not nicks:
+            if not top:
                 top = rec["seq"]
+            # An `e-` room's expired records are invisible to reads, so they are not
+            # engagement either. Append-ordered, so the first expired record met going
+            # backwards ends the window — everything behind it is older still. `top`
+            # is taken before the break: the head is the newest record, expired or not.
+            if cutoff is not None and _expired(rec, cutoff):
+                break
             nicks.append(str(rec.get("from", "")))
             if len(nicks) >= WINDOW_MESSAGES:
                 break
@@ -1269,11 +1275,8 @@ def _engagement(nicks: Sequence[str]) -> dict:
     n = len(nicks)
     if not n:  # no parsable record in the window: no data, which is not the same as zero
         return {"window": 0, "zero_response_share": None, "nick_diversity": None}
-    return {
-        "window": n,
-        "zero_response_share": round(_unanswered(nicks) / n, 4),
-        "nick_diversity": round(len(set(nicks)) / n, 4),
-    }
+    z, d = round(_unanswered(nicks) / n, 4), round(len(set(nicks)) / n, 4)
+    return {"window": n, "zero_response_share": z, "nick_diversity": d}
 
 
 def _rollup(windows: list[Sequence[str]]) -> dict:
@@ -1348,7 +1351,11 @@ _WINDOW_MEMO_MAX = 512
 
 
 @lru_cache(maxsize=_WINDOW_MEMO_MAX)
-def _cached_window(root: str, name: str, stamp: tuple) -> tuple[int, tuple[str, ...]]:
+def _cached_window(
+    root: str, name: str, stamp: tuple, bucket: int = 0
+) -> tuple[int, tuple[str, ...]]:
+    # `bucket` is the expiry clock for `e-` rooms (see room_stats): their window
+    # changes as records age out, with no file change for the stamp to notice.
     top, nicks = room_window(Path(root), name)
     # A tuple, not the list room_window builds: one entry is handed to every thread that
     # asks for it and outlives all of them, so it must not be something a caller can mutate.
@@ -1411,7 +1418,10 @@ def room_stats(root: Path, limit: int = DEFAULT_LIMIT) -> dict:
     topics_stamp = (counters(root, strict=False)["topics_written"], root_key)
     mono = time.monotonic()
     for mtime, size, name, mtime_ns in entries[: max(1, min(int(limit), MAX_LIMIT))]:
-        top, nicks = _cached_window(root_key, name, (mtime_ns, size))
+        # An `e-` window ages as records expire, so its memo key carries a minute
+        # bucket; every other room's window changes only with its file.
+        bucket = _time_bucket(now, 60) if is_ephemeral(name) else 0
+        top, nicks = _cached_window(root_key, name, (mtime_ns, size), bucket)
         windows.append(nicks)
         shown.append(
             {
@@ -1518,9 +1528,7 @@ def _stillborn(path: Path | str) -> bool:
     try:
         with open(path, "rb") as f:
             for line in f:
-                if _parse(line) is None:
-                    continue
-                seen += 1
+                seen += _parse(line) is not None
                 if seen > STILLBORN_MESSAGES:
                     return False
     except OSError:
@@ -2320,10 +2328,7 @@ def _at_capacity(cap: int, what: str) -> StoreError:
     byte budget). Only *new* names are refused, which is the actionable half: an agent
     blocked here can always keep working in a room or note it is already using."""
     return StoreError(
-        f"{what} limit reached ({cap} is the cap, and this would be a new one). "
-        f"Existing {what}s still accept writes, so reuse one you already have — "
-        f"GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days "
-        f"(a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
+        f"{what} limit reached ({cap} is the cap, and this would be a new one). Existing {what}s still accept writes, so reuse one you already have — GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days (a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
     )
 
 
