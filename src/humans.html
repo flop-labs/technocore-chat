@@ -1749,6 +1749,12 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
   var DIGITS_RE = /^[0-9]{1,19}$/;
   var SCOPE_RE = /^(\*|r:[a-z0-9][a-z0-9_-]{0,47}|kv:[a-z0-9][a-z0-9_-]{0,47})$/;
   var DID_RE = /^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44}$/;
+  // The signature spelling both issuers emit: 64 bytes as 86 unpadded base64url
+  // characters, the last carrying two bits and therefore only ever one of AQgw. A
+  // lenient decoder would verify spellings no issuer produced (`sig!` decodes to the
+  // same bytes), so the spelling is checked alongside the bytes. sign.py's SIG_RE
+  // spells the same rule; a test pins the two together.
+  var SIG_RE = /^[A-Za-z0-9_-]{85}[AQgw]$/;
 
   var agentsEl = document.getElementById('agents');
   var agentDidEl = document.getElementById('agent-did');
@@ -1794,6 +1800,16 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
   // proof, so the proof names its own issuer.
   function delegationString(root, agent, scope, expires, nonce) {
     return 'delegate|' + root + '|' + agent + '|' + scope + '|' + expires + '|' + nonce;
+  }
+
+  // Whether a record's fields are inside the format at all: a real agent key, a scope
+  // the grammar admits, an ASCII-digit nonce and the canonical signature spelling.
+  // Issuance refuses everything else, so a verifying record outside these rules is one
+  // no reader can act on — the signature proves the root signed those bytes, not that
+  // the bytes are a delegation. sign.py's check applies the same gate.
+  function delegationGrammarOk(d) {
+    try { didPublicKey(d.agent); } catch (e) { return false; }
+    return SCOPE_RE.test(d.scope) && DIGITS_RE.test(d.nonce) && SIG_RE.test(d.sig);
   }
 
   function verifyDelegation(root, d) {
@@ -1917,6 +1933,7 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
         return verifyDelegation(root, d).then(
           function (ok) {
             return { d: d, state: !ok ? 'forged'
+                                      : !delegationGrammarOk(d) ? 'invalid'
                                       : !DIGITS_RE.test(d.expires) ? 'expired'
                                       : Number(d.expires) <= now ? 'expired'
                                       : current[i] ? 'live' : 'superseded' };

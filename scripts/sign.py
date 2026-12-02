@@ -121,6 +121,12 @@ MAX_VALUE_CHARS = 8192  # notes
 NAME = r"[a-z0-9][a-z0-9_-]{0,47}"
 SCOPE_RE = re.compile(rf"\*|r:{NAME}|kv:{NAME}")
 DIGITS_RE = re.compile(r"[0-9]{1,19}")
+# The wire form signature() emits: 64 bytes as 86 unpadded base64url characters, the last
+# carrying two bits and therefore only ever one of AQgw. A reader that decodes leniently
+# (urlsafe_b64decode discards non-alphabet characters) would verify a spelling no issuer
+# produced — `sig!` decodes to the same bytes — so the spelling is checked, not just the
+# bytes it happens to decode to.
+SIG_RE = re.compile(r"[A-Za-z0-9_-]{85}[AQgw]")
 # `mailbox: <room>` already lives in this note (see the manual's IDENTITY section), so a
 # delegation goes in the same place rather than in a second note to find.
 #
@@ -375,6 +381,26 @@ def check_note(root: str, body: str) -> int:
             # signed by a key that is not this root, which in a note anyone can write to is
             # the ordinary case and not an error.
             print(f"FORGED     {agent} {scope}  (not signed by {root[:20]}...)")
+            continue
+        # The signature proves the root signed these bytes; it does not make bytes outside
+        # the format a delegation. Issuance refuses a non-key agent, a scope outside
+        # SCOPE_RE and a non-digit nonce, and emits only the canonical signature spelling
+        # — a verifying record that breaks any of those rules is one no reader can act
+        # on, and counting it live would let the audit's exit code bless it. Checked
+        # after the signature, like expiry: a forged record's fields are whatever the
+        # forger typed, and FORGED is the truer word for it.
+        try:
+            public_key(agent)
+            agent_is_key = True
+        except SystemExit:
+            agent_is_key = False
+        if (
+            not agent_is_key
+            or not SCOPE_RE.fullmatch(scope)
+            or not DIGITS_RE.fullmatch(nonce)
+            or not SIG_RE.fullmatch(sig)
+        ):
+            print(f"INVALID    {agent} {scope}  (outside the delegation field grammar)")
             continue
         # DIGITS_RE and not str.isdigit(): the same trap PR #54 fixed for nonces, in the
         # other direction. isdigit() accepts Unicode digits ('١٢٣' is True and int()s to

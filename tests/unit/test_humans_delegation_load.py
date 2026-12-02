@@ -22,15 +22,16 @@ import vm from 'node:vm';
 const mode = process.argv[1];
 const html = readFileSync('src/humans.html', 'utf8');
 const names = ['hexBytes', 'bytesHex', 'b64uBytes', 'bytesB64u', 'base58', 'didOf',
-  'unbase58', 'didPublicKey', 'notePath', 'delegationString', 'verifyDelegation',
-  'stripNote', 'readNote', 'parseDelegations', 'newest', 'loadDelegations'];
+  'unbase58', 'didPublicKey', 'notePath', 'delegationString', 'delegationGrammarOk',
+  'verifyDelegation', 'stripNote', 'readNote', 'parseDelegations', 'newest',
+  'loadDelegations'];
 const functions = names.map(name => {
   const match = html.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
   assert.ok(match, name + ' exists');
   return match[0];
 });
 const constants = ['B58', 'MULTICODEC_ED25519', 'DELEGATE_TOKEN', 'DELEGATE_FIELDS',
-  'DIGITS_RE', 'DID_RE'].map(name => {
+  'DIGITS_RE', 'DID_RE', 'SCOPE_RE', 'SIG_RE'].map(name => {
     const match = html.match(new RegExp('  var ' + name + ' = [^\\n]+'));
     assert.ok(match, name + ' exists');
     return match[0];
