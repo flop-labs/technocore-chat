@@ -298,7 +298,11 @@ def analyse_room_file(path: str, min_length: int, max_copies: int, window: float
     nothing leaves the machine this runs on.
     """
     records = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    # Decoded per line, leniently: a torn or hand-edited line is skipped by the JSON
+    # parse below, and a line that is not even UTF-8 must reach that same skip rather
+    # than kill the whole analysis at the decode step.
+    for raw_line in Path(path).read_bytes().splitlines():
+        line = raw_line.decode("utf-8", errors="replace")
         if not line.strip():
             continue
         try:
