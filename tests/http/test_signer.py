@@ -68,10 +68,12 @@ def test_nonces_are_rejected_exactly_where_the_server_would_reject() -> None:
     # '١' is a Unicode digit isdigit() accepts and NONCE_RE ([0-9]{1,19}) refuses;
     # 20 digits and the empty string are over- and under-length. The script must
     # refuse to sign all three — a signature we emit must be submittable.
-    for bad_nonce in ("١", "0" * 20, ""):
+    for bad_nonce in ("١", "0" * 20, "", "9999999999999999999"):
         out = run("say", "--seed", SEED, "lobby", bad_nonce, "hi")
         assert out.returncode != 0, f"nonce {bad_nonce!r} was accepted"
         assert "nonce" in (out.stdout + out.stderr).lower()
+    # The int64 ceiling itself is a nonce the server takes, so the script signs it.
+    assert run("say", "--seed", SEED, "lobby", "9223372036854775807", "hi").returncode == 0
 
     good = run("say", "--seed", SEED, "lobby", "7", "hi")
     assert good.returncode == 0

@@ -1264,8 +1264,8 @@ def _signer(did: str, sig: str, nonce: str, canonical: str) -> str | Response:
     could re-verify. `room`, `ns`, `key` and `nonce` cannot contain the separator, and the
     free-form field is last, so the canonical string parses one way only.
     """
-    if not NONCE_RE.fullmatch(nonce):
-        return text(f"400 nonce must be 1-19 digits, got {nonce!r}", 400)
+    if not NONCE_RE.fullmatch(nonce) or int(nonce) > didkey.NONCE_MAX:
+        return text(f"400 nonce {nonce!r} is not 1-19 digits within {didkey.NONCE_MAX}", 400)
     try:
         didkey.verify(did, sig, canonical)
     except didkey.DidError as exc:

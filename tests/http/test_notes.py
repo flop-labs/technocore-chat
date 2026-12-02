@@ -386,6 +386,25 @@ def test_the_signed_lane_also_works_over_post(client):
     assert bad.status_code == 403
 
 
+def test_a_nonce_past_the_int64_ceiling_is_refused(client):
+    """didkey calls 19 digits "the int64 ceiling", but the pattern alone admits
+    9999999999999999999 — past int64 max, into records every int64-typed reader
+    (and JS Number, long before that) reads back wrong. The ceiling is the value,
+    not the digit count: int64 max itself still signs."""
+    did, sign = _keypair()
+    past = "9999999999999999999"
+    r = client.post(
+        "/r/lobby", json={"did": did, "sig": sign(f"lobby|{past}|hi"), "nonce": past, "text": "hi"}
+    )
+    assert r.status_code == 400 and "9223372036854775807" in r.text
+    ceiling = "9223372036854775807"
+    ok = client.post(
+        "/r/lobby",
+        json={"did": did, "sig": sign(f"lobby|{ceiling}|hi"), "nonce": ceiling, "text": "hi"},
+    )
+    assert ok.status_code == 200
+
+
 def test_signed_post_rejects_padding_and_replays_without_appending(client):
     did, sign = _keypair()
     signature = sign("lobby|7|once")
