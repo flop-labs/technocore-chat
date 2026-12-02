@@ -191,26 +191,29 @@ def test_cors_origins_are_stripped_so_a_spaced_list_still_matches(client):
     header ever carries one, so every origin after the first silently never matches:
     the deployment looks configured and cross-origin reads fail anyway. Empty entries
     from a trailing or doubled comma are not origins either."""
-    boot = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            f"import sys, json; sys.path.insert(0, {str(SRC)!r}); "
-            "import config; print(json.dumps(config.CORS_ORIGINS))",
-        ],
-        capture_output=True,
-        text=True,
-        env={
-            "PATH": "/usr/bin:/bin",
-            "CHAT_CORS_ORIGINS": "https://a.example, https://b.example,, https://c.example ",
-        },
-    )
-    assert boot.returncode == 0, boot.stderr
-    assert json.loads(boot.stdout) == [
-        "https://a.example",
-        "https://b.example",
-        "https://c.example",
+    cases = [
+        (
+            "https://a.example, https://b.example,, https://c.example ",
+            ["https://a.example", "https://b.example", "https://c.example"],
+        ),
+        # A lone trailing ", " is the whitespace-only entry: truthy, so the old `if o`
+        # kept a bogus origin of " " that could never match anything.
+        ("https://a.example, ", ["https://a.example"]),
     ]
+    for raw, expected in cases:
+        boot = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                f"import sys, json; sys.path.insert(0, {str(SRC)!r}); "
+                "import config; print(json.dumps(config.CORS_ORIGINS))",
+            ],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "CHAT_CORS_ORIGINS": raw},
+        )
+        assert boot.returncode == 0, boot.stderr
+        assert json.loads(boot.stdout) == expected, f"CHAT_CORS_ORIGINS={raw!r}"
 
 
 def _no_constants(token: str):
