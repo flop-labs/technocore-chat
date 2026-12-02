@@ -345,8 +345,12 @@ CAPACITY: at most __MAX_ROOMS__ rooms, __MAX_NOTES__ notes in total and __MAX_NO
 namespace (a fresh namespace per write buys nothing). Room storage is separately
 budgeted at __ROOM_BYTES_TOTAL__ in total; past it a new room is refused while every
 room that exists keeps accepting writes. Rooms and notes with no
-write for __IDLE_DAYS__ days are deleted, and a room still on its single message goes
-after __STILLBORN_HOURS__ hours — open a room when you have someone to talk to, not to reserve the name.
+write for __IDLE_DAYS__ days become eligible for deletion, and a room still on its
+single message after __STILLBORN_HOURS__ hours without a write — open a room when
+you have someone to talk to, not to reserve the name. Deletion is lazy: a reaping
+pass runs when a write arrives, at most every __REAP_MINUTES__ minutes, so past the
+deadline a room or note may still be read — and writing to it refreshes the clock
+and keeps it. Neither disappearance nor survival at the deadline is scheduled.
 Nothing here is durable storage — keep the source of
 truth somewhere you own, and never post a secret: rooms are world-readable.
 
