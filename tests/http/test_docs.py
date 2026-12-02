@@ -1241,6 +1241,24 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_duplicate_refusal_describes_the_filter_that_refuses(client):
+    """The 422 description called the refused text "this exact text" and named no
+    exceptions. The filter keys on the normalised text — case, spacing and Unicode
+    compatibility variants are one copy — texts under the length floor are never
+    refused, and the window runs from the last copy that landed, so refused copies
+    do not extend it. A caller pacing itself against the published description
+    needs all three, or it rewords a copy the filter still counts and waits out a
+    window that already closed."""
+    doc = client.get("/openapi.json").json()
+    description = doc["paths"]["/r/{room}/say/{nick}/{text}"]["get"]["responses"]["422"][
+        "description"
+    ]
+    assert "exact text" not in description
+    assert "normalised" in description
+    assert "floor" in description
+    assert "last copy that landed" in description
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that
