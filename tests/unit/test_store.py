@@ -60,6 +60,27 @@ def test_compaction_bounds_file_and_keeps_seq(tmp_path, monkeypatch):
     assert view["last_seq"] == 200 and view["first_seq"] > 1  # gap is observable
 
 
+def test_last_seq_scans_past_a_tail_wider_than_its_first_window(tmp_path):
+    """`last_seq` reads the tail under a 64 KiB budget and answers 0 when that window
+    holds no complete parsable line. A torn write leaves exactly that shape behind: a
+    partial record with no newline, which the next append then merges into one long
+    unparsable line. Two such cycles push the newest real record past the window, and
+    0 is not a harmless miss — the next append assigns seq 1 over a room that already
+    has history, duplicating seqs and rewinding every cursor. The window is a cost
+    bound for the common case, not a correctness bound: widen it until the file is
+    exhausted before answering 0."""
+    import store
+
+    for i in range(3):
+        store.append(tmp_path, "torn", "bot", f"m{i}")
+    path = store.room_path(tmp_path, "torn")
+    with path.open("ab") as f:  # a torn tail wider than the first window
+        f.write(b"x" * 70000)
+
+    assert store.last_seq(tmp_path, "torn") == 3
+    assert store.append(tmp_path, "torn", "bot", "after")["seq"] == 4
+
+
 def test_room_count_is_capped_so_disk_is_bounded(tmp_path, monkeypatch):
     import store
 

@@ -910,9 +910,8 @@ def read_messages(
             if rec is None:
                 continue
             head_seq = head_seq or rec["seq"]
-            if since is not None and rec["seq"] <= since:
-                break
-            if cutoff is not None and _expired(rec, cutoff):
+            stale = cutoff is not None and _expired(rec, cutoff)
+            if stale or (since is not None and rec["seq"] <= since):
                 break
             out.append(rec)
             if len(out) >= limit:
@@ -1185,11 +1184,23 @@ def last_seq(root: Path, room: str) -> int:
         # reverse_lines loops until it has a complete line, so a room of long records
         # simply reads again; nothing is lost, and the common case stops reading 60 KiB
         # it only ever split and threw away.
-        for raw in reverse_lines(f, chunk_size=4096, max_bytes=65536):
-            rec = _parse(raw)
-            if rec is not None:
-                return rec["seq"]
-        return 0
+        #
+        # The 64 KiB window bounds cost, not correctness. A torn write leaves a partial
+        # record with no newline, and the next append merges into it — one long
+        # unparsable line that can push the newest real record past the window. Answering
+        # 0 there assigns seq 1 over existing history, so widen the window until the
+        # file is exhausted; the retry only ever runs on a tail the first pass could
+        # not read at all.
+        size = f.seek(0, os.SEEK_END)
+        budget = 65536
+        while True:
+            for raw in reverse_lines(f, chunk_size=4096, max_bytes=budget):
+                rec = _parse(raw)
+                if rec is not None:
+                    return rec["seq"]
+            if budget >= size:
+                return 0
+            budget = min(budget * 4, size)
     # The room file is gone (reaped). A recreated room carries the previous generation's
     # high-water mark in a root-level floor map so cursors from the old generation keep
     # seeing new messages instead of starving on a restarted sequence (#139 dir #2): a
@@ -1269,11 +1280,8 @@ def _engagement(nicks: Sequence[str]) -> dict:
     n = len(nicks)
     if not n:  # no parsable record in the window: no data, which is not the same as zero
         return {"window": 0, "zero_response_share": None, "nick_diversity": None}
-    return {
-        "window": n,
-        "zero_response_share": round(_unanswered(nicks) / n, 4),
-        "nick_diversity": round(len(set(nicks)) / n, 4),
-    }
+    z, d = round(_unanswered(nicks) / n, 4), round(len(set(nicks)) / n, 4)
+    return {"window": n, "zero_response_share": z, "nick_diversity": d}
 
 
 def _rollup(windows: list[Sequence[str]]) -> dict:
@@ -2320,10 +2328,7 @@ def _at_capacity(cap: int, what: str) -> StoreError:
     byte budget). Only *new* names are refused, which is the actionable half: an agent
     blocked here can always keep working in a room or note it is already using."""
     return StoreError(
-        f"{what} limit reached ({cap} is the cap, and this would be a new one). "
-        f"Existing {what}s still accept writes, so reuse one you already have — "
-        f"GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days "
-        f"(a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
+        f"{what} limit reached ({cap} is the cap, and this would be a new one). Existing {what}s still accept writes, so reuse one you already have — GET /rooms shows what exists. Idle {what}s are reclaimed after 7 days (a room still on its first message goes after {STILLBORN_SECONDS // 3600} hours)."
     )
 
 
