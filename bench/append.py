@@ -92,11 +92,29 @@ def main() -> None:
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--per-thread", type=int, default=500)
     args = ap.parse_args()
+    # A count that cannot produce the printed row is a typo, and it used to end in a
+    # statistics traceback after the preload had already run. Refuse it here, where
+    # the flag can be named: the row prints a p90, which needs two points.
+    if args.preload < 0:
+        ap.error("--preload must be >= 0")
+    if args.warm < 0:
+        ap.error("--warm must be >= 0")
+    if args.n < 2:
+        ap.error("--n must be >= 2 (a p90 needs two points)")
+    if args.threads < 1:
+        ap.error("--threads must be >= 1")
+    if args.per_thread < 1:
+        ap.error("--per-thread must be >= 1")
+    if args.threads * args.per_thread < 2:
+        ap.error("--threads * --per-thread must be >= 2 (a p90 needs two points)")
 
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         _fill(root, "hot", args.preload)
-        mb = store.room_path(root, "hot").stat().st_size / 1e6
+        # With --preload 0 the room file does not exist until the first measured
+        # append creates it; the size of a room not yet made is 0, not a crash.
+        room_file = store.room_path(root, "hot")
+        mb = room_file.stat().st_size / 1e6 if room_file.exists() else 0.0
         single = _single(root, "hot", args.warm, args.n)
         many, throughput = _contended(root, "hot", args.threads, args.per_thread)
 
