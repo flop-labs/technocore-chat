@@ -58,6 +58,27 @@ def test_the_did_encoding_is_the_one_the_service_decodes():
     assert re.fullmatch(didkey.DID_PATTERN, signer.did)
 
 
+def test_the_did_acceptance_is_the_services_own():
+    """`signing.is_did` pre-refuses allow-list entries the service would
+    refuse, so the two acceptances must agree — including the strings that
+    match the published pattern yet decode to the wrong length or codec,
+    which a shape-only check would wave through to a guaranteed 400."""
+    import didkey
+
+    signer = signing.Signer(bytes.fromhex(SEED_HEX))
+    cases = (
+        signer.did,
+        "did:key:z6Mk" + "1" * 44,  # pattern-shaped, decodes to leading zeros
+        "did:key:z6Mk" + "z" * 44,  # pattern-shaped, decodes past 34 bytes
+        "did:key:z6Mk" + "1" * 43,  # one character short
+        "did:key:z6Mk" + "0" * 44,  # 0 is not base58btc
+        "alice",
+        "",
+    )
+    for value in cases:
+        assert signing.is_did(value) == didkey.is_did(value), value
+
+
 def test_the_signature_verifies_under_the_services_own_verifier():
     import didkey
 

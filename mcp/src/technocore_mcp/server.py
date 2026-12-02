@@ -688,8 +688,26 @@ async def set_room_allow(
     sig: Sig = None,
     nonce: Nonce = None,
 ) -> str:
-    minted = signing.next_nonce()
     swept = signing.sweep(dids)
+    # The service refuses an empty, overlong, or non-did:key list with
+    # certainty, so refuse it here — before a signature is issued for a
+    # write that cannot land. The swept form is what the service measures.
+    if not swept:
+        raise ToolError(
+            "the allow-list is empty after the single-line sweep: name at least one did:key"
+        )
+    if len(swept) > 8192:
+        raise ToolError(
+            f"the allow-list is {len(swept)} characters, over the 8192 a note value may hold"
+        )
+    bad = [token for token in swept.split() if not signing.is_did(token)]
+    if bad:
+        raise ToolError(
+            f"an allow-list is space-separated did:keys; {bad[0]!r} is not one the "
+            "service would verify against. Fail closed: a list with an unparseable "
+            "entry lets nobody in."
+        )
+    minted = signing.next_nonce()
     did, sig, nonce = _resolve_signature(
         f"room-allow|{room}|{minted}|{swept}", did, sig, nonce, minted
     )
