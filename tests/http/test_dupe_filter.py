@@ -424,6 +424,27 @@ def test_the_first_action_skill_md_prescribes_survives_a_wave_of_new_agents(clie
     assert len(_view(client)) == COPIES + 1
 
 
+def test_the_room_file_analysis_survives_a_line_that_is_not_utf8(tmp_path, capsys) -> None:
+    """The operator mode reads a real room file, and a room file can hold a torn or
+    hand-edited line. Unparsable JSON lines are skipped by design — but the file was
+    decoded whole, strictly, before any line was looked at, so one invalid UTF-8 byte
+    killed the analysis with a UnicodeDecodeError and no partial result. The skip
+    belongs at the line, where the JSON skip already lives."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "dupe_filter", Path(__file__).resolve().parents[2] / "bench" / "dupe_filter.py"
+    )
+    assert spec is not None and spec.loader is not None
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+
+    room = tmp_path / "room.jsonl"
+    room.write_bytes(b'\xff\xfe torn write\n{"text": "hello world hello"}\n')
+    bench.analyse_room_file(str(room), min_length=16, max_copies=5, window=60.0)
+    assert "1 records" in capsys.readouterr().out
+
+
 def test_one_text_takes_one_slot_however_many_lanes_it_arrives_on(client) -> None:
     """Four lanes, one room, one phrase: the copies must be counted together.
 
