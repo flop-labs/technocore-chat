@@ -368,6 +368,27 @@ def test_the_note_side_of_the_sweep_is_wired_up_too(tmp_path):
     assert not note.parent.exists()
 
 
+def test_the_length_limit_measures_what_was_sent_not_what_survived_the_sweep(tmp_path):
+    """The published schema caps text at MAX_TEXT_CHARS with `maxLength`, which a machine
+    reader measures on the string it sends. `clean_text` measured after the sweep's
+    strip, so padding bought length the schema says does not exist: 4,096 visible
+    characters wrapped in a thousand spaces — or a thousand zero-width characters the
+    sweep turns to spaces and trims — passed a limit the contract states as 4,096.
+    Stored size was bounded either way; the contract was not. Measure the raw string,
+    so the refusal a schema reader predicts is the refusal it gets."""
+    import pytest
+
+    import store
+
+    limit = store.MAX_TEXT_CHARS
+    assert store.clean_text("x" * limit) == "x" * limit
+    assert store.clean_text("x" * (limit - 1) + " ") == "x" * (limit - 1)
+    with pytest.raises(store.StoreError, match="too long"):
+        store.clean_text("x" * limit + " ")
+    with pytest.raises(store.StoreError, match="too long"):
+        store.clean_text("\u200b" * 100 + "x" * (limit - 50))
+
+
 def test_a_lock_is_never_swept_while_its_data_file_is_there(tmp_path):
     """The sweep spares a lock whose data file still exists, whatever the lock's own age —
     a lock is touched only when someone writes, so a busy room with a quiet week looks
