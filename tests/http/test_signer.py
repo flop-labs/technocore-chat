@@ -133,6 +133,45 @@ def test_e2e_key_prints_what_a_sender_seals_to_or_refuses(tmp_path) -> None:
     assert refused.returncode != 0 and "do not seal" in refused.stderr
 
 
+def test_an_e2e_record_names_a_mailbox_room_or_it_is_inert() -> None:
+    """Pattern 4 delivers the sealed room key to the record's mailbox through the signed
+    lane — which only `mb`-class rooms enforce. A record naming `lobby` or a `d-` room
+    sends the sealed key somewhere anyone can write unsigned, and the recipient cannot
+    tell a delivery from spam by key. Issuance checked only the name grammar, and
+    `e2e_key` chose any verifying record whose mailbox was a valid name, so both halves
+    accepted rooms the pattern cannot use. The signature spelling is gated the same way:
+    `urlsafe_b64decode` discards non-alphabet characters, so `sig!` verified here while
+    a stricter reader refused the same record."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sign", SIGNER)
+    assert spec is not None and spec.loader is not None
+    sign_py = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sign_py)
+
+    did = run("--seed", SEED, "did").stdout.strip()
+    x25519 = _x25519(7)
+    for room in ("lobby", "d-room", "p-room", "mb"):
+        refused = run("--seed", SEED, "e2e", x25519, room, "5")
+        assert refused.returncode != 0, room
+    for room in ("mb-inbox", "mb-p-inbox", "e-mb-inbox"):
+        issued = run("--seed", SEED, "e2e", x25519, room, "5")
+        assert issued.returncode == 0, (room, issued.stderr)
+
+    key, _ = sign_py.load_key(SEED)
+
+    def record(mailbox: str, nonce: str, sig_suffix: str = "") -> str:
+        sig = sign_py.signature(key, sign_py.e2e_record(did, x25519, mailbox, nonce))
+        return f"e2e: {x25519} {mailbox} {nonce} {sig}{sig_suffix}"
+
+    good = record("mb-p-inbox", "5")
+    assert sign_py.e2e_key(did, good) == (x25519, "mb-p-inbox", 5)
+    # Higher-nonce records a sender must not seal to: wrong room class, junk spelling.
+    for bad in (record("lobby", "9"), record("d-room", "9"), record("mb-p-inbox", "9", "!")):
+        assert sign_py.e2e_key(did, f"{good} {bad}") == (x25519, "mb-p-inbox", 5), bad
+        assert sign_py.e2e_key(did, bad) is None, bad
+
+
 def test_a_script_signature_is_accepted_by_the_real_server(client) -> None:
     text = "hello from the signer"
     out = run("say", "--seed", SEED, "signerroom", "3", text)
