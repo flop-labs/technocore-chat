@@ -91,6 +91,28 @@ def test_373_an_unsigned_post_without_from_names_from_not_the_room(client):
     assert client.post("/r/lobby", json={"from": "bot", "text": "hi"}).status_code == 200
 
 
+def test_an_encoded_slash_in_a_name_segment_is_refused_not_reinterpreted(client):
+    """`%2F` is spent by the router as a separator before any handler runs, so
+    `/say/alice%2Fbob/hi` used to post as alice saying "bob/hi" — a different
+    author than the URL names, with the name check validating a name nobody
+    sent. Name segments refuse the encoding; the free-form text tail, where a
+    slash is ordinary content, still takes it.
+    """
+    refused = client.get("/r/lobby/say/alice%2Fbob/hello")
+    assert refused.status_code == 400
+    assert refused.text.splitlines()[0].startswith("400 bad name: %2F reads as a separator")
+    assert client.get("/r/lobby?format=json").json()["count"] == 0, (
+        "nothing landed under a split name"
+    )
+    assert client.get("/r/lo%2Fbby/say/alice/hello").status_code == 400, "the room segment too"
+    assert client.get("/kv/plans/k%2f1/set/v").status_code == 400, (
+        "and note keys, lowercase spelling included"
+    )
+    posted = client.get("/r/lobby/say/alice/hello%2Fworld")
+    assert posted.status_code == 200, "the text tail keeps its slash"
+    assert client.get("/r/lobby?format=json").json()["messages"][0]["text"] == "hello/world"
+
+
 def test_282_a_capitalised_falsy_if_absent_is_falsy(client):
     """`?if_absent=False` missed the lowercase-only tuple, read as *true*, and turned an
     unconditional overwrite into a 409. Now matched case-insensitively against a stated

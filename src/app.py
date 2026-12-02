@@ -18,7 +18,7 @@ import secrets
 import time
 import tomllib
 from collections.abc import Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 
@@ -230,11 +230,10 @@ def _cursor[D: (int, None)](value: str | None, default: D) -> int | D:
 
     Typed against the default so callers passing one (`limit`, `wait`) get a plain `int`
     back, and only `since` — whose default really is None — carries the optional."""
-    try:
-        n = int(value)  # ty: ignore[invalid-argument-type]  # None raises TypeError, caught below
-    except (TypeError, ValueError):
-        return default
-    return n if n >= 0 else default
+    with suppress(TypeError, ValueError):  # None raises TypeError, junk ValueError
+        n = int(value)  # ty: ignore[invalid-argument-type]
+        return n if n >= 0 else default
+    return default
 
 
 def _seconds(value: str | None) -> float:
@@ -252,17 +251,17 @@ def _seconds(value: str | None) -> float:
     forgotten in another. NaN fails `> 0` and reads as no wait; infinity clamps like any
     over-large number.
     """
-    try:
-        seconds = float(value)  # ty: ignore[invalid-argument-type]  # None raises TypeError
-    except (TypeError, ValueError):
-        return 0.0
-    return min(seconds, MAX_WAIT) if seconds > 0 else 0.0
+    with suppress(TypeError, ValueError):  # None raises TypeError, junk ValueError
+        seconds = float(value)  # ty: ignore[invalid-argument-type]
+        return min(seconds, MAX_WAIT) if seconds > 0 else 0.0
+    return 0.0
 
 
 # The `if_absent` spellings, and what each one means. They live in manifest because that is
 # where they are *published*: the parameter's accepted set and the set enforced below are
 # one object, so the document cannot describe a lane the server does not have.
 _ABSENT = manifest.IF_ABSENT
+_JSON_HEADERS = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}
 
 
 def _field(source: Mapping[str, object], name: str, *, is_name: bool = False) -> str:
@@ -309,14 +308,8 @@ def text(
     reached it not to index the thing robots.txt had just advertised. A service whose whole
     premise is being discoverable was hiding its own manual. Documents pass index=True.
     """
-    headers = {
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-    }
-    if not index:
-        headers["X-Robots-Tag"] = "noindex"
-    if extra_headers:
-        headers.update(extra_headers)
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    headers.update({} if index else {"X-Robots-Tag": "noindex"}, **(extra_headers or {}))
     return PlainTextResponse(
         body if body.endswith("\n") else body + "\n",
         status_code=status,
@@ -339,10 +332,9 @@ def _accept_ranges(accept: str) -> list[tuple[str, float]]:
         for param in params.split(";"):
             key, _, value = param.partition("=")
             if key.strip() == "q":
-                try:
+                q = 0.0
+                with suppress(ValueError):
                     q = float(value.strip())
-                except ValueError:
-                    q = 0.0
         if name.strip():
             ranges.append((name.strip(), q))
     return ranges
@@ -466,7 +458,7 @@ def respond(request: Request, view: dict, body_text: str | None = None, note: st
         return Response(
             orjson.dumps(view, option=orjson.OPT_APPEND_NEWLINE),
             media_type="application/json",
-            headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"},
+            headers=_JSON_HEADERS,
         )
     return text((body_text if body_text is not None else render(view)) + note)
 
@@ -753,10 +745,24 @@ class HeaderLimits:
                 )
                 await text(body, 431)(scope, receive, send)
                 return
-            ref = _REF.search(scope.get("query_string", b""))
-            if ref:
+            if ref := _REF.search(scope.get("query_string", b"")):
                 limit._requests["followed"] += 1
                 config._dbg(1, "followed", ref=ref[1].decode(), path=repr(scope["path"]))
+            # A %2F in a name segment is spent by the router as a separator before
+            # any handler runs: /say/alice%2Fbob/hi posts as alice saying "bob/hi",
+            # a different author than the URL names. The raw path still shows the
+            # encoding, so refuse it here — the one point every request passes —
+            # for every segment before the free-form text/value tail, where an
+            # encoded slash is ordinary content.
+            seg = scope.get("raw_path", b"").split(b"/")
+            verb = seg[at] if len(seg) > (at := 3 if seg[1:2] == [b"r"] else 4) else b""
+            end = {b"say": 5, b"say-signed": 7, b"set": 5, b"set-signed": 8}.get(verb, 99)
+            if seg[1:2] in ([b"r"], [b"kv"]) and b"%2f" in b"/".join(seg[2:end]).lower():
+                await text(
+                    f"400 bad name: %2F reads as a separator. Names match /{store.NAME_RE.pattern}/.\n",
+                    400,
+                )(scope, receive, send)
+                return
         await self.app(scope, receive, send)
 
 
