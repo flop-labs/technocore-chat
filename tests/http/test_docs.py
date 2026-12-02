@@ -1241,6 +1241,77 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_listing_schemas_declare_the_fields_the_listings_carry(client):
+    """A schema that under-declares is a contract a machine reader cannot code
+    against: /rooms items were a bare `object`, `bytes_capacity` was not declared
+    at all, listNotes answered a bare `object` for a two-field payload, and the
+    room view's `required` omitted `first_seq` — a field the store always returns
+    (null on an empty window), and the one a polling reader needs to detect a gap.
+    The declarations now name every field the live payloads carry, and the live
+    payloads are checked against them so the two cannot drift apart silently."""
+    doc = client.get("/openapi.json").json()
+
+    rooms_schema = doc["paths"]["/rooms"]["get"]["responses"]["200"]["content"]["application/json"][
+        "schema"
+    ]
+    assert set(rooms_schema["required"]) == {
+        "rooms",
+        "total",
+        "capacity",
+        "bytes",
+        "bytes_capacity",
+        "notes",
+        "engagement",
+        "untrusted",
+    }
+    item = rooms_schema["properties"]["rooms"]["items"]
+    assert set(item["required"]) == {
+        "room",
+        "last_seq",
+        "bytes",
+        "idle_seconds",
+        "topic",
+        "window",
+        "zero_response_share",
+        "nick_diversity",
+    }
+    assert item["properties"]["topic"]["type"] == ["string", "null"]
+    assert set(rooms_schema["properties"]["notes"]["required"]) == {
+        "total",
+        "bytes",
+        "capacity",
+        "capacity_per_namespace",
+    }
+    assert set(rooms_schema["properties"]["engagement"]["required"]) == {
+        "window_cap",
+        "windowed_messages",
+        "zero_response_share",
+        "nick_diversity",
+        "windowed_note_to_message_ratio",
+    }
+
+    notes_schema = doc["paths"]["/kv/{ns}"]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    assert set(notes_schema["required"]) == {"ns", "keys"}
+    assert notes_schema["properties"]["keys"]["items"] == {"type": "string"}
+
+    view_schema = doc["paths"]["/r/{room}"]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    assert "first_seq" in view_schema["required"]
+
+    # The live payloads carry exactly the declared required fields.
+    client.get("/r/lobby/say/bot/hello")
+    rooms = client.get("/rooms?format=json").json()
+    assert set(rooms_schema["required"]) <= set(rooms)
+    assert set(item["required"]) <= set(rooms["rooms"][0])
+    notes = client.get("/kv/plans?format=json").json()
+    assert set(notes) == {"ns", "keys"}
+    view = client.get("/r/lobby?format=json").json()
+    assert set(view_schema["required"]) <= set(view)
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that

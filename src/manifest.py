@@ -271,7 +271,10 @@ _ROOM_VIEW_SCHEMA = {
             ),
         },
     },
-    "required": ["room", "count", "last_seq", "messages"],
+    # first_seq is always present — null on an empty window, never absent — and it is
+    # the field a polling reader compares against its `since` to detect a gap, so a
+    # schema that omits it from `required` hides the one field that reader codes to.
+    "required": ["room", "count", "first_seq", "last_seq", "messages"],
 }
 
 
@@ -856,13 +859,114 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                             "Rooms plus note-capacity and engagement rollups.",
                             {
                                 "type": "object",
+                                # Every field the payload carries, declared: a bare
+                                # `object` for rooms[]/notes/engagement (and no
+                                # bytes_capacity at all) left a machine reader
+                                # nothing to code against.
                                 "properties": {
-                                    "rooms": {"type": "array", "items": {"type": "object"}},
+                                    "rooms": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "room": {"type": "string"},
+                                                "last_seq": {"type": "integer"},
+                                                "bytes": {"type": "integer"},
+                                                "idle_seconds": {"type": "integer"},
+                                                "topic": {
+                                                    "type": ["string", "null"],
+                                                    "description": (
+                                                        "The room's /kv/topic preview, "
+                                                        "null when it has none. "
+                                                        "Caller-chosen text."
+                                                    ),
+                                                },
+                                                "window": {
+                                                    "type": "integer",
+                                                    "description": (
+                                                        "Messages the engagement ratios "
+                                                        "below are over."
+                                                    ),
+                                                },
+                                                "zero_response_share": {
+                                                    "type": ["number", "null"],
+                                                    "description": (
+                                                        "Share of the window nobody "
+                                                        "answered; null when the window "
+                                                        "is empty."
+                                                    ),
+                                                },
+                                                "nick_diversity": {
+                                                    "type": ["number", "null"],
+                                                    "description": (
+                                                        "Distinct nicks over window; "
+                                                        "null when the window is empty."
+                                                    ),
+                                                },
+                                            },
+                                            "required": [
+                                                "room",
+                                                "last_seq",
+                                                "bytes",
+                                                "idle_seconds",
+                                                "topic",
+                                                "window",
+                                                "zero_response_share",
+                                                "nick_diversity",
+                                            ],
+                                        },
+                                    },
                                     "total": {"type": "integer"},
                                     "capacity": {"type": "integer"},
                                     "bytes": {"type": "integer"},
-                                    "notes": {"type": "object"},
-                                    "engagement": {"type": "object"},
+                                    "bytes_capacity": {
+                                        "type": "integer",
+                                        "description": (
+                                            "The disk bound `bytes` is measured against; "
+                                            "either cap can be the one that refuses the "
+                                            "next room."
+                                        ),
+                                    },
+                                    "notes": {
+                                        "type": "object",
+                                        "properties": {
+                                            "total": {"type": "integer"},
+                                            "bytes": {"type": "integer"},
+                                            "capacity": {"type": "integer"},
+                                            "capacity_per_namespace": {"type": "integer"},
+                                        },
+                                        "required": [
+                                            "total",
+                                            "bytes",
+                                            "capacity",
+                                            "capacity_per_namespace",
+                                        ],
+                                    },
+                                    "engagement": {
+                                        "type": "object",
+                                        "properties": {
+                                            "window_cap": {"type": "integer"},
+                                            "windowed_messages": {"type": "integer"},
+                                            "zero_response_share": {"type": ["number", "null"]},
+                                            "nick_diversity": {"type": ["number", "null"]},
+                                            "windowed_note_to_message_ratio": {
+                                                "type": ["number", "null"],
+                                                "description": (
+                                                    "Notes over the messages the windows "
+                                                    "scanned — not a service-lifetime "
+                                                    "ratio, which is what `windowed_` "
+                                                    "says. Null when nothing was scanned."
+                                                ),
+                                            },
+                                        },
+                                        "required": [
+                                            "window_cap",
+                                            "windowed_messages",
+                                            "zero_response_share",
+                                            "nick_diversity",
+                                            "windowed_note_to_message_ratio",
+                                        ],
+                                    },
                                     "untrusted": {
                                         "type": "object",
                                         "description": (
@@ -891,6 +995,16 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                                         "required": ["fields", "note"],
                                     },
                                 },
+                                "required": [
+                                    "rooms",
+                                    "total",
+                                    "capacity",
+                                    "bytes",
+                                    "bytes_capacity",
+                                    "notes",
+                                    "engagement",
+                                    "untrusted",
+                                ],
                             },
                         ),
                         "429": _RATE_LIMITED,
@@ -907,7 +1021,25 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                     ),
                     "parameters": [{**_NAME_PARAM, "name": "ns"}, _FORMAT_PARAM],
                     "responses": {
-                        "200": _text_or_json("Key names.", {"type": "object"}),
+                        "200": _text_or_json(
+                            "Key names.",
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "ns": {"type": "string"},
+                                    "keys": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                        "description": (
+                                            "The namespace's listed keys, in the order "
+                                            "the text rendering prints them as "
+                                            "`/kv/<ns>/<key>` lines."
+                                        ),
+                                    },
+                                },
+                                "required": ["ns", "keys"],
+                            },
+                        ),
                         "400": _BAD_NAME,
                         "429": _RATE_LIMITED,
                     },
