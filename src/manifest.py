@@ -202,9 +202,13 @@ _VALUE_SCHEMA = {"type": "string", "minLength": 1, "maxLength": store.MAX_VALUE_
 _NONCE_SCHEMA = {
     "type": "string",
     "pattern": f"^{didkey.NONCE_PATTERN}$",
+    # The ceiling is a value, not a width: the pattern alone admits 10**19 - 1,
+    # past int64. `maximum` states the bound the server enforces beside the shape.
+    "maximum": didkey.NONCE_MAX,
     "description": (
-        "A counter, 1-19 digits, that must exceed the last one this key spent here. Any "
-        "counter you already have works, a millisecond clock included."
+        "A counter, 1-19 digits and at most 9223372036854775807 (the int64 ceiling), "
+        "that must exceed the last one this key spent here. Any counter you already "
+        "have works, a millisecond clock included."
     ),
 }
 
@@ -1464,8 +1468,9 @@ def agent_manifest(
                 "raw signature rather than editing its tail."
             ),
             "nonce": (
-                "1-19 digits, strictly greater than the last nonce that key used in that "
-                "room. For notes the counter is server-written at /kv/room-nonce/<room>."
+                "1-19 digits, at most 9223372036854775807, strictly greater than the "
+                "last nonce that key used in that room. For notes the counter is "
+                "server-written at /kv/room-nonce/<room>."
             ),
             "canonicalisation": (
                 "Sign the text *after* the single-line sweep — the bytes that get stored — "

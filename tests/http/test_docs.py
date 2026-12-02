@@ -1092,13 +1092,13 @@ def test_every_published_limit_is_one_the_server_actually_honours(client, monkey
                 lambda: _ok(client, "/kv/plans/big", post={"value": "x" * 8192}),
             ),
             # The signed lane's three, at the exact shapes it publishes. A room each,
-            # because a nonce is single-use per key per room and the 19-digit one spends
-            # the ceiling — 10**19 - 1 being the largest the published pattern allows, and
-            # an int64 fits it.
+            # because a nonce is single-use per key per room and the ceiling one spends
+            # it — 2**63 - 1 being the largest the published maximum allows. (The
+            # pattern alone admitted 10**19 - 1, which no int64 holds.)
             (
-                '{"pattern": "^[0-9]{1,19}$"}',
+                '{"maximum": 9223372036854775807, "pattern": "^[0-9]{1,19}$"}',
                 lambda: _ok(
-                    client, _say_signed(client, "big-nonce", did, sign, "hi", nonce=10**19 - 1)
+                    client, _say_signed(client, "big-nonce", did, sign, "hi", nonce=2**63 - 1)
                 ),
             ),
             (

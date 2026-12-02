@@ -60,8 +60,11 @@ DID_PATTERN = rf"{PREFIX}z6Mk[1-9A-HJ-NP-Za-km-z]{{{MULTIBASE_CHARS - 4}}}"
 # the same reason: these strings are published, compared, and re-encoded by other stacks.
 SIG_PATTERN = rf"[A-Za-z0-9_-]{{{SIG_CHARS - 1}}}[AQgw]"
 # A nonce is a plain counter (a millisecond clock works): it must count up per key per
-# room, which is what makes a captured URL single-use. 19 digits is the int64 ceiling.
+# room, which is what makes a captured URL single-use. 19 digits is the int64 ceiling —
+# the value, not just the width: 9999999999999999999 is 19 digits and past int64 max,
+# into records int64-typed readers cannot hold. NONCE_MAX is the ceiling enforced.
 NONCE_PATTERN = r"[0-9]{1,19}"
+NONCE_MAX = 2**63 - 1
 
 SIG_RE = re.compile(SIG_PATTERN)
 NONCE_RE = re.compile(NONCE_PATTERN)

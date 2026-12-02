@@ -486,8 +486,8 @@ def main() -> None:
             raise SystemExit(f"days must be 1-3650, got {args.days!r}")
         public_key(args.agent)  # refuse to delegate to something that is not a key
         nonce = args.nonce or str(int(time.time() * 1000))
-        if not DIGITS_RE.fullmatch(nonce):
-            raise SystemExit(f"nonce must be 1-19 ASCII digits, got {nonce!r}")
+        if not DIGITS_RE.fullmatch(nonce) or int(nonce) > 2**63 - 1:
+            raise SystemExit(f"nonce must be 1-19 ASCII digits, at most {2**63 - 1}, got {nonce!r}")
         expires = str(int(time.time()) + int(args.days) * 86400)
         key, _ = load_key(seed)
         root = did_of(key)
@@ -501,8 +501,8 @@ def main() -> None:
 
     if args.cmd == "e2e":
         nonce = args.nonce or str(int(time.time() * 1000))
-        if not DIGITS_RE.fullmatch(nonce):
-            raise SystemExit(f"nonce must be 1-19 ASCII digits, got {nonce!r}")
+        if not DIGITS_RE.fullmatch(nonce) or int(nonce) > 2**63 - 1:
+            raise SystemExit(f"nonce must be 1-19 ASCII digits, at most {2**63 - 1}, got {nonce!r}")
         if not re.fullmatch(NAME, args.mailbox):
             raise SystemExit(f"bad mailbox {args.mailbox!r}: it must be a room name")
         if x25519_bytes(args.x25519) is None:
@@ -519,8 +519,10 @@ def main() -> None:
     # ASCII digits only, exactly the server's NONCE_RE: str.isdigit() alone also
     # accepts Unicode digits like '١', the script would sign them, and the server
     # would then refuse a signature we told the caller was good (review: PR #54).
-    if not re.fullmatch(r"[0-9]{1,19}", args.nonce):
-        raise SystemExit(f"nonce must be 1-19 ASCII digits, got {args.nonce!r}")
+    if not re.fullmatch(r"[0-9]{1,19}", args.nonce) or int(args.nonce) > 2**63 - 1:
+        raise SystemExit(
+            f"nonce must be 1-19 ASCII digits, at most {2**63 - 1}, got {args.nonce!r}"
+        )
     if args.cmd == "say":
         canonical = f"{args.room}|{args.nonce}|{swept(args.text, MAX_TEXT_CHARS)}"
     else:
