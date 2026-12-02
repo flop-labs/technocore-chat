@@ -185,6 +185,45 @@ def test_a_published_setting_is_a_number_json_can_carry(client):
     json.loads(raw, parse_constant=_no_constants)
 
 
+def test_fsync_accepts_the_usual_boolean_spellings_and_refuses_the_rest(client):
+    """`CHAT_FSYNC` was read as `!= "0"`, so the spellings an operator actually writes to
+    turn a boolean off — `false`, `off`, `no` — all read as *on*: the deployment believes
+    it traded durability for headroom and never did. A typo did the same silently. The
+    knob now parses the usual spellings and refuses anything else at boot, the way the
+    numeric knobs refuse junk."""
+    for raw, expected in (
+        ("0", "False"),
+        ("false", "False"),
+        ("off", "False"),
+        ("no", "False"),
+        ("1", "True"),
+        ("true", "True"),
+        ("on", "True"),
+        ("yes", "True"),
+    ):
+        boot = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                f"import sys; sys.path.insert(0, {str(SRC)!r}); import config; print(config.FSYNC)",
+            ],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "CHAT_FSYNC": raw},
+        )
+        assert boot.returncode == 0, boot.stderr
+        assert boot.stdout.strip() == expected, f"CHAT_FSYNC={raw!r}"
+
+    boot = subprocess.run(
+        [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(SRC)!r}); import config"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin", "CHAT_FSYNC": "flase"},
+    )
+    assert boot.returncode != 0, "app booted with an unparseable CHAT_FSYNC"
+    assert "must be a boolean" in boot.stderr
+
+
 def _no_constants(token: str):
     raise AssertionError(f"the document carries the non-JSON token {token!r}")
 
