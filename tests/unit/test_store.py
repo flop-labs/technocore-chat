@@ -60,6 +60,29 @@ def test_compaction_bounds_file_and_keeps_seq(tmp_path, monkeypatch):
     assert view["last_seq"] == 200 and view["first_seq"] > 1  # gap is observable
 
 
+def test_a_failed_compaction_never_fails_the_append_that_triggered_it(tmp_path, monkeypatch):
+    """Compaction runs after the record is written and fsynced, so its
+    failure cannot unwrite anything — but it used to raise out of `append`
+    anyway, answering a landed message with an error. The caller retries,
+    the room gains a duplicate, and the retry's own compaction may fail the
+    same way. Compaction is housekeeping: a failure leaves the file over
+    the ring until the next append retries it, and the append reports the
+    success it actually had."""
+    import store
+
+    monkeypatch.setattr(store, "MAX_ROOM_BYTES", 4096)
+    monkeypatch.setattr(store, "COMPACT_KEEP_BYTES", 2048)
+
+    def broken_compact(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(store, "_compact", broken_compact)
+    for i in range(200):
+        assert store.append(tmp_path, "big", "bot", "x" * 100)["seq"] == i + 1
+    view = store.read_messages(tmp_path, "big", limit=50)
+    assert view["last_seq"] == 200, "every landed message is readable"
+
+
 def test_room_count_is_capped_so_disk_is_bounded(tmp_path, monkeypatch):
     import store
 
