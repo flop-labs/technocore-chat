@@ -2116,12 +2116,12 @@ def _scan(d: Path | str, suffix: str, sized: bool = False) -> tuple[int, int]:
                     count += sub_count
                     size += sub_size
                 elif e.name.endswith(suffix):
-                    count += 1
                     if sized:
                         try:
                             size += e.stat().st_size
                         except OSError:
-                            continue  # reaped between the readdir and the stat
+                            continue  # reaped between the readdir and the stat: in neither total
+                    count += 1
     except OSError:
         pass  # nothing has been created yet; an absent directory is an empty one here
     return count, size
