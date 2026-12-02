@@ -444,6 +444,64 @@ def test_both_sides_spell_the_digit_grammar_the_same_way(page, sign):
     assert "DIGITS_RE.test(d.nonce)" in page
 
 
+@pytest.mark.parametrize(
+    "agent,scope,nonce",
+    [
+        ("alice", "*", "1"),
+        ("did:key:z6Mk" + "1" * 44, "*", "1"),
+        (None, "bogus", "1"),
+        (None, "r:BadRoom", "1"),
+        (None, "*", "abc"),
+        (None, "*", "١٢٣"),
+    ],
+)
+def test_a_signed_record_outside_the_field_grammar_is_not_live(sign, capsys, agent, scope, nonce):
+    """Issuance refuses these fields — `delegate` checks the agent is a key, the scope
+    matches SCOPE_RE and the nonce is ASCII digits — but `check` verified the signature
+    and the expiry only, so a root-signed record carrying `scope=bogus`, `nonce=abc` or
+    `agent=alice` counted as a live grant. A signature proves the root signed *those
+    bytes*; it does not make bytes outside the format a delegation anyone can act on.
+    The audit's exit count must not call them live."""
+    root, agent_key = _key(ROOT_SEED), _key(AGENT_SEED)
+    note = _line(sign, root, agent or sign.did_of(agent_key), scope=scope, nonce=nonce)
+
+    assert sign.check_note(sign.did_of(root), note) == 0
+    out = capsys.readouterr().out
+    assert "INVALID" in out and "OK " not in out
+
+
+def test_a_noncanonical_signature_spelling_is_not_live(sign, capsys):
+    """`urlsafe_b64decode` discards characters outside the alphabet, so a signature with
+    a trailing `!` decodes to the same 64 bytes and verifies. The wire form is 86
+    unpadded base64url characters whose last character can only be one of `AQgw`
+    (it carries two bits); anything else is a spelling no issuer produced, and two
+    readers that disagree about whether to ignore the junk disagree about the grant."""
+    root, agent = _key(ROOT_SEED), _key(AGENT_SEED)
+    fields = _line(sign, root, sign.did_of(agent)).split()
+    fields[-1] += "!"
+
+    assert sign.check_note(sign.did_of(root), " ".join(fields)) == 0
+    out = capsys.readouterr().out
+    assert "INVALID" in out and "OK " not in out
+
+
+def test_both_sides_spell_the_field_grammar_the_same_way(page, sign):
+    """The grammar gate is written twice like everything else in this format: sign.py's
+    SIG_RE and the page's must agree, and both readers must actually apply the scope,
+    nonce and agent rules before calling a record live."""
+    assert sign.SIG_RE.pattern == "[A-Za-z0-9_-]{85}[AQgw]"
+    assert "var SIG_RE = /^[A-Za-z0-9_-]{85}[AQgw]$/" in page
+    source = _signer_source()
+    for needed in (
+        "SCOPE_RE.fullmatch(scope)",
+        "DIGITS_RE.fullmatch(nonce)",
+        "SIG_RE.fullmatch(sig)",
+    ):
+        assert needed in source, needed
+    for needed in ("SCOPE_RE.test(d.scope)", "DIGITS_RE.test(d.nonce)", "SIG_RE.test(d.sig)"):
+        assert needed in page, needed
+
+
 def test_a_valid_expiry_still_passes_on_both_sides(sign, capsys):
     """The guard rails have to leave the road open: an ordinary ten-digit unix second is
     what every delegation this tooling issues actually carries."""
