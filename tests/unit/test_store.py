@@ -481,6 +481,40 @@ def test_reap_counts_every_room_it_takes_not_just_the_last(tmp_path):
     assert store.counters(tmp_path)["reaped_idle"] == before + 3
 
 
+def test_an_overwrite_whose_file_vanishes_before_the_lock_still_counts_as_a_create(
+    tmp_path, monkeypatch
+):
+    """`_create_gate`'s overwrite branch is chosen by an unlocked `exists()`.
+    A reaper landing between that check and the path lock deletes the file
+    and settles the count — and the branch then writes a brand-new note
+    without the cap check or the reservation every create takes, leaving
+    the count one below the disk and the cap one note too generous. The
+    branch must re-ask the question under the lock and fall through to
+    the create path when the file is gone."""
+    import store
+
+    monkeypatch.setattr(store, "MAX_NOTES_TOTAL", 2)
+    store.note_set(tmp_path, "ns", "k1", "v1")
+    store.note_set(tmp_path, "ns", "k2", "v")
+    path = store.note_path(tmp_path, "ns", "k1")
+    _age(path, store.IDLE_SECONDS + 60)
+
+    def reap_it():
+        _arm_reaper(tmp_path)
+        store._reap(tmp_path)
+        assert not path.exists(), "premise: the reaper took the file in the gap"
+
+    raced = _race_before_lock(monkeypatch, store, path, reap_it)
+    store.note_set(
+        tmp_path, "ns", "k1", "v2"
+    )  # an overwrite when it looked, a create when it wrote
+    assert raced, "the race never happened — this test proved nothing"
+    assert store.note_get(tmp_path, "ns", "k1") == "v2"
+
+    with pytest.raises(store.StoreError, match="note limit"):
+        store.note_set(tmp_path, "ns", "k3", "v")
+
+
 def test_an_ephemeral_room_keeps_the_history_that_has_not_expired(tmp_path, monkeypatch):
     """Compaction retains the newest record of an `e-` room unconditionally, then stops at
     the first expired one. The guard that makes it unconditional is `and kept`, and

@@ -910,9 +910,8 @@ def read_messages(
             if rec is None:
                 continue
             head_seq = head_seq or rec["seq"]
-            if since is not None and rec["seq"] <= since:
-                break
-            if cutoff is not None and _expired(rec, cutoff):
+            stale = cutoff is not None and _expired(rec, cutoff)
+            if stale or (since is not None and rec["seq"] <= since):
                 break
             out.append(rec)
             if len(out) >= limit:
@@ -2496,8 +2495,13 @@ def _create_gate(gate: Path, path: Path, check, counted):
     """
     if path.exists():  # an overwrite takes neither the span nor the counter: see the docstring
         with _locked(path):
-            yield
-        return
+            if path.exists():
+                yield
+                return
+        # The file vanished between the check and the lock — a reaper took
+        # it and settled the count — so this write is a create after all.
+        # Fall through: writing it here would leave the count below the
+        # disk and the cap one note too generous until the next reap.
     check()  # before anything is created, so a refusal never costs an inode
     with _locked(gate.with_suffix(".create"), shared=True), _locked(path):
         reserved = False
