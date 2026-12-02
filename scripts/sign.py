@@ -121,6 +121,29 @@ MAX_VALUE_CHARS = 8192  # notes
 NAME = r"[a-z0-9][a-z0-9_-]{0,47}"
 SCOPE_RE = re.compile(rf"\*|r:{NAME}|kv:{NAME}")
 DIGITS_RE = re.compile(r"[0-9]{1,19}")
+# The wire form signature() emits: 64 bytes as 86 unpadded base64url characters, the last
+# carrying two bits and therefore only ever one of AQgw. A reader that decodes leniently
+# (urlsafe_b64decode discards non-alphabet characters) would verify a spelling no issuer
+# produced — `sig!` decodes to the same bytes — so the spelling is checked, not just the
+# bytes it happens to decode to.
+SIG_RE = re.compile(r"[A-Za-z0-9_-]{85}[AQgw]")
+# store.py's room classes, mirrored: a name is a chain of leading `<class>-` markers
+# followed by a body, and the last segment is always the body, never a class — so `mb-p-x`
+# is a mailbox and a bare `mb` is not.
+ROOM_CLASSES = ("p", "mb", "d", "e")
+
+
+def _is_mailbox(name: str) -> bool:
+    """Whether `name` is an `mb`-class room: the only rooms whose writes require the
+    signed lane, which is what makes an e2e delivery attributable to a key."""
+    classes = set()
+    for segment in name.split("-")[:-1]:
+        if segment not in ROOM_CLASSES:
+            break
+        classes.add(segment)
+    return "mb" in classes
+
+
 # `mailbox: <room>` already lives in this note (see the manual's IDENTITY section), so a
 # delegation goes in the same place rather than in a second note to find.
 #
@@ -340,7 +363,17 @@ def e2e_key(root: str, body: str) -> tuple[str, str, int] | None:
         if token != E2E_TOKEN or len(record) != E2E_FIELDS or not DIGITS_RE.fullmatch(record[2]):
             continue
         x25519, mailbox, nonce, sig = record
-        if x25519_bytes(x25519) is None or not re.fullmatch(NAME, mailbox):
+        # The mailbox must be a mailbox: pattern 4 delivers through the signed lane,
+        # which only `mb`-class rooms enforce, so a record naming `lobby` or a `d-`
+        # room sends the sealed key somewhere anyone can write unsigned. The signature
+        # spelling is gated with it — a lenient decode verifies `sig!` here while a
+        # stricter reader refuses the same record, and the two senders seal differently.
+        if (
+            x25519_bytes(x25519) is None
+            or not re.fullmatch(NAME, mailbox)
+            or not _is_mailbox(mailbox)
+            or not SIG_RE.fullmatch(sig)
+        ):
             continue
         try:
             key.verify(
@@ -503,8 +536,11 @@ def main() -> None:
         nonce = args.nonce or str(int(time.time() * 1000))
         if not DIGITS_RE.fullmatch(nonce):
             raise SystemExit(f"nonce must be 1-19 ASCII digits, got {nonce!r}")
-        if not re.fullmatch(NAME, args.mailbox):
-            raise SystemExit(f"bad mailbox {args.mailbox!r}: it must be a room name")
+        if not re.fullmatch(NAME, args.mailbox) or not _is_mailbox(args.mailbox):
+            raise SystemExit(
+                f"bad mailbox {args.mailbox!r}: it must be a mailbox room (mb-...), "
+                "the only rooms whose writes require the signed lane"
+            )
         if x25519_bytes(args.x25519) is None:
             raise SystemExit(f"bad x25519 {args.x25519!r}: 32 bytes as unpadded base64url")
         key, _ = load_key(seed)
