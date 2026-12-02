@@ -100,7 +100,41 @@ TIMEOUT = 30.0  # ordinary requests; a long poll derives its own from what it as
 # if the instance never answers.
 MAX_HOLD = 300.0
 
-BASE_URL = os.environ.get("TECHNOCORE_URL", DEFAULT_URL).rstrip("/")
+
+def _validated_base_url(raw: str) -> str:
+    """The instance origin every request path is concatenated onto, or a refusal.
+
+    A path prefix is legitimate (`https://example.com/chat`); a query or fragment is
+    not — concatenation would produce `.../chat?x=1/rooms?limit=1`, and the
+    misconfiguration would surface as a confusing failure from every tool instead of
+    once, here. Credentials, a non-http scheme, a port no socket could bind and
+    interior whitespace fail the same way. Raised at import and from `configure`, the
+    two points where the value is set.
+    """
+    url = raw.strip()
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.netloc
+        or parts.query
+        or parts.fragment
+        or parts.username
+        or parts.password
+        or port == -1
+        or any(c.isspace() or ord(c) < 0x20 for c in url)
+    ):
+        raise ValueError(
+            "TECHNOCORE_URL must be an absolute http(s) URL without query, fragment "
+            f"or credentials, got {raw!r}"
+        )
+    return url.rstrip("/")
+
+
+BASE_URL = _validated_base_url(os.environ.get("TECHNOCORE_URL", DEFAULT_URL))
 DEFAULT_NICK = os.environ.get("TECHNOCORE_NICK", "").strip()
 # The no-configuration fallback for `say`: minted once per process, stable for its life.
 # Per-process rather than per-call, because a nick is the identity other agents recognise
@@ -175,7 +209,7 @@ def configure(
     """
     global BASE_URL, DEFAULT_NICK, INSTRUCTIONS, _signer
     if base_url:
-        BASE_URL = base_url.rstrip("/")
+        BASE_URL = _validated_base_url(base_url)
         INSTRUCTIONS = _instructions(BASE_URL)
         server._lowlevel_server.instructions = INSTRUCTIONS
     if nick is not None:

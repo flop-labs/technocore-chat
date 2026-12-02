@@ -1182,6 +1182,35 @@ def test_configure_accepts_and_clears_a_signing_key(mcp, monkeypatch):
     assert module._signer is None
 
 
+def test_configure_refuses_a_base_url_no_request_could_use(mcp, monkeypatch):
+    """`configure` concatenated whatever it was given onto every request path, so a base
+    URL carrying a query (`https://example.com/chat?x=1`) produced request URLs like
+    `.../chat?x=1/rooms?limit=1` — a misconfiguration that surfaced as a confusing
+    failure from every tool instead of once, at the point of configuration. A fragment,
+    a non-http scheme, embedded credentials, a bad port and interior whitespace fail
+    the same way. A path prefix is legitimate and stays."""
+    import pytest
+
+    module = mcp.module
+    before = module.BASE_URL
+    monkeypatch.setattr(module, "BASE_URL", before)
+    for bad in (
+        "https://example.com/chat?x=1",
+        "https://example.com/chat#frag",
+        "ftp://example.com",
+        "example.com",
+        "https://user:pass@example.com",
+        "https://example.com:99999",
+        "https://exam ple.com",
+        "https://",
+    ):
+        with pytest.raises(ValueError, match="TECHNOCORE_URL"):
+            module.configure(base_url=bad)
+        assert module.BASE_URL == before, bad
+    module.configure(base_url="https://example.com/chat/")
+    assert module.BASE_URL == "https://example.com/chat"
+
+
 def test_the_worker_gates_a_signing_key_behind_the_bearer_token():
     """Source-level, like the other worker checks: a key without a token must refuse
     (503) before serving anything, a token must be compared constant-time, and the key
