@@ -1777,6 +1777,13 @@ async def note_post(request: Request) -> Response:
         signer = _signer(did, sig, nonce, f"{ns}|{key}|{nonce}|{value}")
         if isinstance(signer, Response):
             return signer
+    if "if" in request.query_params or "if_absent" in request.query_params:
+        # The GET lanes read their condition from the query string; this lane reads the
+        # body, so a query condition here was silently dropped and the write overwrote
+        # unconditionally. Refuse it where it belongs instead of guessing.
+        raise StoreError(
+            "bad condition: on POST the condition rides the JSON body — move if/if_absent into the body; the query string is not read"
+        )
     condition = _condition(payload)
 
     # Off the event loop, for the reason spelled out in room_post: the note gate reads a
@@ -1791,12 +1798,8 @@ async def note_post(request: Request) -> Response:
             if burned:
                 return burned
         meta = store.note_set(config.ROOT, ns, key, value, *condition)
-        return respond(
-            request,
-            meta,
-            f"ok {meta['ns']}/{meta['key']} {meta['bytes']}B {meta['ts']}",
-            budget_note("write", left, RATE_WRITE),
-        )
+        ok = f"ok {meta['ns']}/{meta['key']} {meta['bytes']}B {meta['ts']}"
+        return respond(request, meta, ok, budget_note("write", left, RATE_WRITE))
 
     return await run_in_threadpool(write)
 
