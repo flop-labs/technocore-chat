@@ -121,6 +121,37 @@ MAX_VALUE_CHARS = 8192  # notes
 NAME = r"[a-z0-9][a-z0-9_-]{0,47}"
 SCOPE_RE = re.compile(rf"\*|r:{NAME}|kv:{NAME}")
 DIGITS_RE = re.compile(r"[0-9]{1,19}")
+# store.py's room classes, mirrored: a name is a chain of leading `<class>-` markers
+# followed by a body, and the last segment is always the body, never a class.
+ROOM_CLASSES = ("p", "mb", "d", "e")
+UNOWNABLE_ROOMS = ("lobby", "meta")
+# The only namespaces the server's signed note lane serves (app.py's _note_write_gate).
+SIGNED_NOTE_NS = ("room-owners", "room-allow")
+
+
+def _room_classes(name: str) -> frozenset[str]:
+    classes = set()
+    for segment in name.split("-")[:-1]:
+        if segment not in ROOM_CLASSES:
+            break
+        classes.add(segment)
+    return frozenset(classes)
+
+
+def _ownable(name: str) -> bool:
+    """store.ownable: only `d`-class rooms can be owned, and never the rendezvous two."""
+    return "d" in _room_classes(name) and name not in UNOWNABLE_ROOMS
+
+
+def _is_did(value: str) -> bool:
+    """didkey.is_did: True only for a DID this server would verify against."""
+    try:
+        public_key(value)
+    except SystemExit:
+        return False
+    return True
+
+
 # `mailbox: <room>` already lives in this note (see the manual's IDENTITY section), so a
 # delegation goes in the same place rather than in a second note to find.
 #
@@ -522,9 +553,44 @@ def main() -> None:
     if not re.fullmatch(r"[0-9]{1,19}", args.nonce):
         raise SystemExit(f"nonce must be 1-19 ASCII digits, got {args.nonce!r}")
     if args.cmd == "say":
+        # The name grammar is the server's allowlist for every name it touches; a room
+        # outside it is refused before the signature is ever read, and a `|` in the
+        # name would break the canonical string's own field boundaries. A leading-zero
+        # nonce verifies at write time and never again: the stored record carries the
+        # nonce as an integer, so re-verification rebuilds the canonical string with
+        # `1` where the signature covers `001`.
+        if not re.fullmatch(NAME, args.room):
+            raise SystemExit(f"bad room {args.room!r}: expected /{NAME}/")
+        if len(args.nonce) > 1 and args.nonce.startswith("0"):
+            raise SystemExit(
+                f"nonce {args.nonce!r} has a leading zero — the server stores it as "
+                f"{int(args.nonce)}, and the stored record would not re-verify"
+            )
         canonical = f"{args.room}|{args.nonce}|{swept(args.text, MAX_TEXT_CHARS)}"
     else:
-        canonical = f"{args.ns}|{args.key}|{args.nonce}|{swept(args.value, MAX_VALUE_CHARS)}"
+        # The signed note lane serves exactly two namespaces, both keyed by an ownable
+        # room, and each refuses values of the wrong shape before any signature is
+        # read: an owner is a did:key, an allow-list is space-separated did:keys.
+        # Signing past any of those gates emits a signature the caller was told was
+        # good and the server refuses — the PR #54 failure, one lane over. What
+        # depends on server state (a first claim must store the signer's own key, a
+        # hand-over the recipient's) cannot be mirrored offline and is not guessed at.
+        if args.ns not in SIGNED_NOTE_NS:
+            raise SystemExit(
+                f"signed note writes are only accepted for {' and '.join(SIGNED_NOTE_NS)}, "
+                f"got {args.ns!r} — every other namespace is world-writable"
+            )
+        if not re.fullmatch(NAME, args.key) or not _ownable(args.key):
+            raise SystemExit(
+                f"bad key {args.key!r}: /kv/{args.ns}/<room> names an ownable room "
+                "(d-..., never lobby or meta)"
+            )
+        value = swept(args.value, MAX_VALUE_CHARS)
+        if args.ns == "room-owners" and not _is_did(value):
+            raise SystemExit(f"bad owner {value!r}: a room owner is a did:key, not a nickname")
+        if args.ns == "room-allow" and not all(_is_did(token) for token in value.split()):
+            raise SystemExit(f"bad allow-list {value!r}: space-separated did:keys only")
+        canonical = f"{args.ns}|{args.key}|{args.nonce}|{value}"
     key, _ = load_key(seed)
     print(did_of(key))
     print(signature(key, canonical))
