@@ -24,6 +24,7 @@ import argparse
 import json
 import pathlib
 import sys
+import urllib.parse
 import urllib.request
 
 # Every route in app.py that renders a document. Deliberately explicit: this list and the
@@ -171,6 +172,23 @@ def main() -> int:
             with urllib.request.urlopen(url, timeout=60) as r:
                 if r.status != 200:
                     failed.append(f"{path} -> HTTP {r.status}")
+                    continue
+                # urlopen follows redirects, and whatever body comes back would be
+                # stored under the requested path — an origin that 302s /llms.txt to
+                # a login page would ship that page as the outage fallback, with the
+                # login page's content type in the manifest. A document that moved
+                # is a failed snapshot, not a capture. An http->https upgrade on the
+                # same host and path is the one redirect that still serves the
+                # document that was asked for.
+                want = urllib.parse.urlsplit(url)
+                got = urllib.parse.urlsplit(r.geturl())
+                upgraded = want.scheme == "http" and got.scheme == "https"
+                if (
+                    got.path != want.path
+                    or got.hostname != want.hostname
+                    or (got.scheme != want.scheme and not upgraded)
+                ):
+                    failed.append(f"{path} -> redirected to {r.geturl()}")
                     continue
                 body = r.read()
                 ctype = r.headers.get("content-type", "application/octet-stream")

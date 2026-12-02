@@ -107,6 +107,71 @@ def test_a_liveness_path_is_never_snapshotted():
     assert "/rooms" not in snapshot.PATHS
 
 
+def test_a_redirected_document_is_not_captured_under_its_path(tmp_path):
+    """urlopen follows redirects, and the snapshot stored whatever body came back
+    under the requested path — so an origin that 302s /llms.txt to a login page
+    shipped that page as the outage fallback, with the login page's content type
+    in the manifest. A document that moved is a failed snapshot, not a capture:
+    the run must fail, the previous capture stays, and no manifest is written."""
+    import http.server
+    import subprocess
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server's spelling
+            if self.path == "/llms.txt":
+                self.send_response(302)
+                self.send_header("Location", "/login")
+                self.end_headers()
+            elif self.path == "/login":
+                body = b"<html>login</html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                body = b"document"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        def log_message(self, format, *args):  # keep the test output the test's own
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        out = tmp_path / "public"
+        out.mkdir()
+        (out / "llms.txt").write_bytes(b"previous capture")
+        manifest = tmp_path / "routing.json"
+        run = subprocess.run(
+            [
+                sys.executable,
+                str(EDGE / "snapshot.py"),
+                "--base",
+                f"http://127.0.0.1:{server.server_address[1]}",
+                "--out",
+                str(out),
+                "--manifest",
+                str(manifest),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    finally:
+        server.shutdown()
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert "/llms.txt" in run.stderr
+    assert (out / "llms.txt").read_bytes() == b"previous capture"
+    assert not manifest.exists()
+
+
 def test_the_edge_cache_window_is_long_enough_to_be_worth_having():
     """1s would mostly miss: Cloudflare caches per PoP, so the per-PoP arrival rate is far
     below the global one, and a window shorter than the gap between two requests at the same
