@@ -156,12 +156,33 @@ def test_if_absent_creates_exactly_once(client):
 
 
 def test_cas_distinguishes_absent_from_empty_and_works_over_post(client):
-    # An empty string is a legal value, so absence cannot be encoded as if=<empty>.
+    # Absence cannot be encoded as if=<empty>: an empty if= is a condition of its own.
     assert client.post("/kv/coord/n", json={"value": "0", "if_absent": True}).status_code == 200
     r = client.post("/kv/coord/n", json={"value": "1", "if": "0"})
     assert r.status_code == 200
     assert client.post("/kv/coord/n", json={"value": "2", "if": "0"}).status_code == 409
     assert "1" in client.get("/kv/coord/n").text
+
+
+def test_an_empty_value_is_not_writable_and_if_empty_is_still_a_condition(client):
+    """The `if` description claimed an empty string is a legal note value. No write lane
+    can store one: `clean_text` refuses a value the sweep leaves empty, and the value
+    schema's own `minLength: 1` says so. The prose sent a machine reader looking for a
+    state the API cannot produce. What `if=` with nothing after it actually is — a real
+    condition that matches only an empty current value, never absence — is worth pinning
+    beside the corrected words."""
+    import manifest
+
+    assert client.post("/kv/coord/blank", json={"value": ""}).status_code == 400
+    assert client.post("/kv/coord/blank", json={"value": "  "}).status_code == 400
+    # `if=` empty on an absent note: a condition that does not hold, not a create.
+    assert client.post("/kv/coord/blank", json={"value": "x", "if": ""}).status_code == 409
+    assert client.get("/kv/coord/blank/set/x?if=").status_code == 409
+    assert client.get("/kv/coord/blank").status_code == 404
+
+    description = manifest._IF_PARAM["description"]
+    assert "legal note value" not in description
+    assert "if_absent" in description
 
 
 def test_unconditional_write_still_overwrites(client):

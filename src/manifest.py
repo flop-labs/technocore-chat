@@ -136,9 +136,12 @@ _IF_PARAM = {
     "name": "if",
     "schema": {"type": "string"},
     "description": (
-        "Compare-and-set: write only if this is the current value. An empty string is a "
-        'legal note value, so `?if=` with nothing after it means "only if it is empty", '
-        'not "no condition" — omit the parameter for that. Refused together with a *true* '
+        "Compare-and-set: write only if this is the current value. `?if=` with nothing "
+        'after it is still a condition — "only if the current value is empty" — not "no '
+        'condition"; omit the parameter for that. No write lane can store an empty value '
+        "(the single-line sweep refuses it, as the value schema's `minLength: 1` states), "
+        'so an empty `if=` matches only a note emptied outside the API; to mean "only if '
+        'nothing is there", use `if_absent`. Refused together with a *true* '
         "`if_absent`; a false one leaves this an ordinary compare-and-set."
     ),
 }
