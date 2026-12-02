@@ -321,6 +321,34 @@ def _segment(value: str) -> str:
     return urllib.parse.quote(value, safe="")
 
 
+# The service's ownable rule, mirrored (store.ownable): the leading `<class>-`
+# markers compose by prefix, only the `d` class is ownable, and lobby/meta are
+# denied on top. A claim or allow-list for any other room is refused by the
+# service with certainty, so issuing a signature — or worse, a ready-to-sign
+# canonical for an external signer — for one is work guaranteed to fail.
+_ROOM_CLASSES = ("p", "mb", "d", "e")
+_UNOWNABLE_ROOMS = ("lobby", "meta")
+
+
+def _ownable(room: str) -> bool:
+    classes = set()
+    for segment in room.split("-")[:-1]:
+        if segment not in _ROOM_CLASSES:
+            break
+        classes.add(segment)
+    return "d" in classes and room not in _UNOWNABLE_ROOMS
+
+
+def _refuse_unownable(room: str) -> None:
+    if not _ownable(room):
+        raise ToolError(
+            f"/r/{room} cannot be owned: only d- rooms are ownable, and never "
+            f"{' or '.join(_UNOWNABLE_ROOMS)} — claiming a room that already has people "
+            "in it would lock them out of somewhere they were already talking. "
+            "Pick a d- room name."
+        )
+
+
 # The one parameter four tools share, written once. An alias, not a dict: it is the
 # parameter's type, the sentence the model reads about it, *and* the constraint the SDK
 # publishes in `inputSchema` and holds the call to before the handler runs.
@@ -635,6 +663,7 @@ async def claim_room(
     sig: Sig = None,
     nonce: Nonce = None,
 ) -> str:
+    _refuse_unownable(room)
     # The claim stores the signer's own did as the value, so the canonical string embeds
     # it; the create-only guard is what makes "first claimant wins" true, and the nonce
     # burns the room's shared ownership counter.
@@ -688,6 +717,7 @@ async def set_room_allow(
     sig: Sig = None,
     nonce: Nonce = None,
 ) -> str:
+    _refuse_unownable(room)
     minted = signing.next_nonce()
     swept = signing.sweep(dids)
     did, sig, nonce = _resolve_signature(

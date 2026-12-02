@@ -1629,13 +1629,30 @@ def test_the_claim_challenge_never_hands_back_a_string_that_cannot_be_signed(mcp
     instruction is the honest one and, more importantly, that the placeholder never appears
     behind a "must cover exactly this string" promise.
     """
-    reply = mcp.call("claim_room", {"room": "zz-challenge"})
+    reply = mcp.call("claim_room", {"room": "d-challenge"})
     assert reply.is_error is True
     message = text_of(reply)
     assert "<your did:key>" in message
     assert "replace <your did:key> with your own" in message
     # The lie the old challenge told, in the words _resolve_signature uses to tell it.
     assert "must cover exactly this string" not in message
+
+
+def test_an_unownable_room_is_refused_before_any_signature_is_issued(mcp):
+    """Only `d-` rooms are ownable, and lobby/meta never are — the service
+    refuses such a claim with certainty. The wrapper used to sign (or hand
+    an external signer a canonical) anyway, so the failure cost a signature
+    and a round trip to learn what the name already said. The refusal now
+    comes first, carries no canonical, and sends nothing."""
+    sent_before = len(mcp.sent)
+    for room in ("lobby", "meta", "zz-room", "d"):
+        reply = mcp.call("claim_room", {"room": room})
+        assert reply.is_error is True and "cannot be owned" in text_of(reply), room
+        assert "room-owners|" not in text_of(reply), room
+    reply = mcp.call("set_room_allow", {"room": "x-room", "dids": "did:key:z6Mk" + "1" * 44})
+    assert reply.is_error is True and "cannot be owned" in text_of(reply)
+    assert "room-allow|" not in text_of(reply)
+    assert len(mcp.sent) == sent_before, "a refused claim sends nothing"
 
 
 def test_http_refuses_to_serve_a_signing_key_off_loopback(monkeypatch):
