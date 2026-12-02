@@ -431,6 +431,19 @@ def test_text_with_url_metacharacters_survives_intact(mcp):
     assert "a/b?c#d&e f" in text_of(mcp.call("read_room", {"room": "lobby"}))
 
 
+def test_a_lone_surrogate_is_a_tool_error_not_an_internal_crash(mcp):
+    """JSON `\\ud800` reaches a tool as a lone surrogate, which UTF-8 cannot
+    encode. That used to escape `_request` as a raw UnicodeEncodeError — an
+    internal failure the model never sees — instead of the ToolError result
+    every other refusal here is. Nothing may reach the wire."""
+    sent_before = len(mcp.sent)
+    reply = mcp.call("say", {"room": "lobby", "text": "\ud800", "nick": "bot"})
+    assert reply.is_error is True and "surrogate" in text_of(reply)
+    note = mcp.call("write_note", {"namespace": "plans", "key": "k", "value": "\ud800"})
+    assert note.is_error is True and "surrogate" in text_of(note)
+    assert len(mcp.sent) == sent_before, "a refused encoding sends nothing"
+
+
 def test_since_is_forwarded_so_polling_returns_only_new_lines(mcp):
     for i in range(3):
         mcp.call("say", {"room": "lobby", "text": f"m{i}", "nick": "bot"})
