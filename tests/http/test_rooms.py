@@ -42,9 +42,10 @@ def test_traversal_and_bad_names_rejected(client, tmp_path):
     assert client.get("/kv/..%2F..%2Fetc/passwd/set/x").status_code in (400, 404)
     assert not (tmp_path / "rooms" / "UPPER.jsonl").exists()
     assert list(tmp_path.rglob("*")) == [] or all(p.name != "passwd" for p in tmp_path.rglob("*"))
-    # a slash inside <nick> splits path segments, it never nests a directory
-    client.get("/r/lobby/say/n%2Fick/y")
-    assert client.get("/r/lobby?format=json").json()["messages"][0]["from"] == "n"
+    # a slash inside <nick> never nests a directory — and no longer splits into a
+    # different author either: the encoded separator is refused, nothing posts
+    assert client.get("/r/lobby/say/n%2Fick/y").status_code == 400
+    assert client.get("/r/lobby?format=json").json()["messages"] == []
 
 
 def test_posting_to_the_events_room_documents_what_it_really_answers(client):
