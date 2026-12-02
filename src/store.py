@@ -910,16 +910,16 @@ def read_messages(
             if rec is None:
                 continue
             head_seq = head_seq or rec["seq"]
-            if since is not None and rec["seq"] <= since:
-                break
-            if cutoff is not None and _expired(rec, cutoff):
+            if (since is not None and rec["seq"] <= since) or (
+                cutoff is not None and _expired(rec, cutoff)
+            ):
                 break
             out.append(rec)
             if len(out) >= limit:
                 break
     out.reverse()
-    if not head_seq and since:  # no record on disk: a reaped room resumes from its floor (#139)
-        head_seq = _seq_field(root, room, "floor")
+    # No record on disk: a reaped room resumes from its floor (#139).
+    head_seq = head_seq or (_seq_field(root, room, "floor") if since else 0)
     return {
         "room": room,
         "count": len(out),
@@ -2690,7 +2690,12 @@ def _write_record(
         # just wrote `line`, and `size` was read after the torn-tail heal decided whether
         # `line` gained a leading newline — so this is exact, not an estimate.
         if size + len(line) > limit:
-            _compact(path, cutoff=_cutoff(room), keep=limit // 2)
+            # Housekeeping after a landed, fsynced write: a compaction failure
+            # cannot unwrite the record, so it must not answer it with an
+            # error either. The file stays over the ring and the next append
+            # retries the pass.
+            with suppress(OSError):
+                _compact(path, cutoff=_cutoff(room), keep=limit // 2)
     if created:
         # Bump the room's generation: a (re)created room is a new conversation, and the read
         # view exposes the old generation's number so a stateful client can detect the
