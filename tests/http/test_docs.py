@@ -1241,6 +1241,29 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_transport_statuses_are_documented_where_a_caller_meets_them(client):
+    """Four statuses arrive from the transport, not from any handler: 431 when the
+    header block is too large, 405 for a method a path does not take (HEAD on the
+    GET write lanes included), 307 for a trailing-slash spelling of a path, and a
+    parser-level 400 for a malformed request line or a CORS preflight naming a
+    method outside GET/POST. None was in the contract, so a client meeting one
+    read it as a transport fault. The first three now ride on every operation;
+    the parser's 400 is stated where no operation can carry it."""
+    doc = client.get("/openapi.json").json()
+    for path, operations in doc["paths"].items():
+        for method, operation in operations.items():
+            for status in ("307", "405", "431"):
+                assert status in operation["responses"], (path, method, status)
+    assert "request line" in doc["info"]["description"]
+
+    assert client.head("/r/lobby/say/bot/hello").status_code == 405
+    redirected = client.get("/rooms/", follow_redirects=False)
+    assert redirected.status_code == 307
+    assert redirected.headers["location"].endswith("/rooms")
+    many = {f"x-probe-{i}": "v" for i in range(49)}
+    assert client.get("/rooms", headers=many).status_code == 431
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that

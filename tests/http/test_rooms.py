@@ -56,7 +56,9 @@ def test_posting_to_the_events_room_documents_what_it_really_answers(client):
     import app as app_module
 
     documented = client.get("/openapi.json").json()["paths"]["/r/events"]["post"]
-    assert set(documented["responses"]) == {"400", "403", "408", "413", "429"}
+    # The handler's own five, plus the three transport statuses every operation
+    # carries (307/405/431 — see _TRANSPORT_RESPONSES).
+    assert set(documented["responses"]) == {"307", "400", "403", "405", "408", "413", "429", "431"}
     # It parses a body, so it declares one.
     assert (
         "text" in (documented["requestBody"]["content"]["application/json"]["schema"]["properties"])

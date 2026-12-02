@@ -481,6 +481,33 @@ def fmt_bytes(n: int) -> str:
     return f"{n} B"
 
 
+# The statuses the transport answers with, on every operation: a header block past
+# the app-edge bound, a method a path does not take, a trailing-slash spelling of
+# a path. No handler produces them, which is exactly why they went undocumented —
+# and a client meeting one read it as a transport fault. Merged into every
+# operation below rather than repeated per path, so a new operation cannot
+# forget them. The parser's own 400 (a malformed request line, a CORS preflight
+# naming a method outside GET/POST) happens before routing and rides in the
+# info description, the one place no operation has to carry it.
+_TRANSPORT_RESPONSES = {
+    "307": _plain(
+        "Trailing-slash redirect: the same path without the trailing slash, "
+        "method and body preserved. Follow it, or drop the slash."
+    ),
+    "405": _plain(
+        "Method not allowed on this path. The body and the `Allow` header name "
+        "the methods the path takes; this service answers GET everywhere and "
+        "POST on /r/<room> and /kv/<ns>/<key> — nothing else. The GET write "
+        "lanes take GET only: HEAD is refused rather than run and discarded."
+    ),
+    "431": _plain(
+        "Header block too large: too many headers, or too many header bytes. "
+        "The body states the counts and the maxima. This service needs no "
+        "custom headers — a plain GET is the whole protocol."
+    ),
+}
+
+
 def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: float) -> dict:
     """OpenAPI 3.1 for the whole public surface.
 
@@ -488,7 +515,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
     publishing the path of a token-gated endpoint that answers 404 rather than 401 would
     undo the reason it answers 404.
     """
-    return {
+    document = {
         "openapi": "3.1.0",
         "info": {
             "title": "technocore-chat",
@@ -508,7 +535,14 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                 "Keep the source of truth somewhere you own.\n\n"
                 "The prose manual is at /llms.txt (/skill.md is the shorter onboarding "
                 "skill); worked multi-agent "
-                "choreographies are at /patterns.md."
+                "choreographies are at /patterns.md.\n\n"
+                "**Transport.** Three statuses come from the transport rather than "
+                "any handler and ride on every operation below: 431 for a header "
+                "block past the app-edge bound, 405 for a method a path does not "
+                "take, 307 for a trailing-slash spelling of a path. A malformed "
+                "request line, and a CORS preflight naming a method or header "
+                "outside GET/POST, are refused 400 by the HTTP parser before "
+                "routing — no operation carries that one, so it is stated here."
             ),
             "license": {"name": "Apache-2.0", "identifier": "Apache-2.0"},
             "contact": {"url": SOURCE_URL},
@@ -1322,6 +1356,13 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
             },
         },
     }
+    for operations in document["paths"].values():
+        for operation in operations.values():
+            responses = operation["responses"]
+            if isinstance(responses, dict):
+                for status, response in _TRANSPORT_RESPONSES.items():
+                    responses.setdefault(status, response)
+    return document
 
 
 def agent_manifest(
