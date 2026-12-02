@@ -1403,15 +1403,18 @@ def room_stats(root: Path, limit: int = DEFAULT_LIMIT) -> dict:
             st = e.stat()
         except OSError:
             continue  # reaped between the readdir and the stat
-        entries.append((st.st_mtime, st.st_size, name, st.st_mtime_ns))
+        entries.append((st.st_mtime, st.st_size, name, (st.st_ino, st.st_mtime_ns)))
     entries.sort(reverse=True)
     shown = []
     windows = []
     root_key = str(root)  # hoisted: it is the first element of both memo keys, per room
     topics_stamp = (counters(root, strict=False)["topics_written"], root_key)
     mono = time.monotonic()
-    for mtime, size, name, mtime_ns in entries[: max(1, min(int(limit), MAX_LIMIT))]:
-        top, nicks = _cached_window(root_key, name, (mtime_ns, size))
+    for mtime, size, name, stamp in entries[: max(1, min(int(limit), MAX_LIMIT))]:
+        # The stamp carries the inode as well as (mtime_ns, size): a room file
+        # replaced wholesale can land on the same size and mtime, and only the
+        # inode says it is a different file.
+        top, nicks = _cached_window(root_key, name, (*stamp, size))
         windows.append(nicks)
         shown.append(
             {
