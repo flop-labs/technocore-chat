@@ -133,6 +133,43 @@ def test_e2e_key_prints_what_a_sender_seals_to_or_refuses(tmp_path) -> None:
     assert refused.returncode != 0 and "do not seal" in refused.stderr
 
 
+def test_say_and_set_refuse_what_the_signed_lane_would_refuse() -> None:
+    """The script's promise is that a signature it emits is submittable. `say` and `set`
+    checked only the nonce's shape, so they signed canonical strings the server refuses
+    outright: a room or namespace outside the name grammar (`bad|room` also breaks the
+    canonical string's own field boundaries), a `set` into a namespace the signed lane
+    does not serve, an owner value that is not a did:key, an allow-list token that is
+    not one either. A leading-zero `say` nonce is subtler: the server stores the nonce
+    as an integer, so the stored record re-verifies against `1` while the signature
+    covers `001` — a signature that verifies once and never again."""
+    did = run("--seed", SEED, "did").stdout.strip()
+    other = run("--seed", "bb" * 32, "did").stdout.strip()
+    for bad in (
+        ["say", "bad|room", "1", "hi"],
+        ["say", "BadRoom", "1", "hi"],
+        ["say", "lobby", "001", "hi"],
+        ["set", "plans", "k", "1", "v"],
+        ["set", "room-owners", "lobby", "1", did],
+        ["set", "room-owners", "d-room", "1", "garbage"],
+        ["set", "room-allow", "d-room", "1", "alice"],
+        ["set", "room-allow", "d-room", "1", "none"],
+        ["set", "room-allow", "BadRoom", "1", did],
+    ):
+        refused = run("--seed", SEED, *bad)
+        assert refused.returncode != 0, bad
+        assert refused.stdout == "", bad
+    for good in (
+        ["say", "lobby", "0", "hi"],
+        ["say", "lobby", "10", "hi"],
+        ["set", "room-owners", "d-room", "1", did],
+        ["set", "room-owners", "d-room", "2", other],  # a hand-over names the recipient
+        ["set", "room-allow", "d-room", "1", f"{did} {other}"],
+    ):
+        issued = run("--seed", SEED, *good)
+        assert issued.returncode == 0, (good, issued.stderr)
+        assert issued.stdout.splitlines()[0] == did
+
+
 def test_a_script_signature_is_accepted_by_the_real_server(client) -> None:
     text = "hello from the signer"
     out = run("say", "--seed", SEED, "signerroom", "3", text)
