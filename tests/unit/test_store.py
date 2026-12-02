@@ -887,6 +887,36 @@ def test_engagement_window_binds_before_the_ring_does(tmp_path, monkeypatch):
     assert row["nick_diversity"] == 0.2
 
 
+def test_engagement_does_not_count_records_an_ephemeral_room_has_expired(tmp_path, monkeypatch):
+    """Reads hide an `e-` room's expired records, but the engagement window counted them:
+    a room whose every message aged past the TTL still scored a full window of
+    zero-response share over messages no reader can see. The window must stop where the
+    read does — while `last_seq` still reports the true head, expired or not."""
+    import store
+
+    path = store.room_path(tmp_path, "e-brief")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(
+        b'{"seq":1,"ts":"2020-01-01T00:00:00Z","from":"alice","text":"old"}\n'
+        b'{"seq":2,"ts":"2999-01-01T00:00:00Z","from":"bob","text":"new"}\n'
+    )
+    top, nicks = store.room_window(tmp_path, "e-brief")
+    assert top == 2, "the head is the newest record, expired or not"
+    assert nicks == ["bob"], "the expired record is not engagement"
+
+    row = _stats_for(tmp_path, "e-brief")
+    assert row["window"] == 1 and row["last_seq"] == 2
+
+    # Expiry is a clock, not a file change: the memo keyed on the file's stamp alone
+    # would keep serving the pre-expiry window until the next write. A time bucket in
+    # the key is what lets the window age out on its own.
+    buckets = iter(range(1000))
+    monkeypatch.setattr(store, "_time_bucket", lambda now, ttl: next(buckets))
+    monkeypatch.setattr(store, "_cutoff", lambda room: float("inf"))
+    row = _stats_for(tmp_path, "e-brief")
+    assert row["window"] == 0 and row["last_seq"] == 2
+
+
 def test_listings_never_echo_a_name_the_validator_would_reject(tmp_path):
     """Defence in depth for anything already on disk: a hand-created file with a newline
     in its name must not be echoed into a response and forge a line."""
