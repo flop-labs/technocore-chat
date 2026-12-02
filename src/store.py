@@ -452,6 +452,18 @@ def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
     Trade-off, accepted deliberately: ZWJ emoji sequences flatten (👨‍👩‍👧 → 👨👩👧).
     Mangled emoji is visible and harmless; a smuggled instruction is neither.
     """
+    # Measured on the string as sent, before the sweep: the published schema caps this
+    # input with `maxLength`, which a machine reader applies to what it sends, and the
+    # sweep's strip would otherwise let padding — spaces, or invisibles the sweep turns
+    # to spaces — buy length past the published cap. The sweep only ever shrinks the
+    # string (one-for-one replacements, then a trim), so this one check bounds both.
+    if len(text) > limit:
+        raise StoreError(
+            f"text too long: {len(text)} characters, and the limit is {limit}. Split it, "
+            'or send it as a body — POST /r/<room> {"text":...} and POST /kv/<ns>/<key> '
+            '{"value":...} carry the full length, which a URL cannot: one CJK character '
+            "is 9 bytes URL-encoded and one emoji is 12."
+        )
     text = "".join(
         " " if unicodedata.category(c) in INVISIBLE_CATEGORIES else c for c in text
     ).strip()
@@ -464,13 +476,6 @@ def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
             "replaces every control, format and line-separator character (newline, "
             "zero-width, bidi override, Unicode tag, U+2028) with a space and then trims "
             "the ends. Send at least one visible character."
-        )
-    if len(text) > limit:
-        raise StoreError(
-            f"text too long: {len(text)} characters, and the limit is {limit}. Split it, "
-            'or send it as a body — POST /r/<room> {"text":...} and POST /kv/<ns>/<key> '
-            '{"value":...} carry the full length, which a URL cannot: one CJK character '
-            "is 9 bytes URL-encoded and one emoji is 12."
         )
     return text
 
@@ -910,9 +915,8 @@ def read_messages(
             if rec is None:
                 continue
             head_seq = head_seq or rec["seq"]
-            if since is not None and rec["seq"] <= since:
-                break
-            if cutoff is not None and _expired(rec, cutoff):
+            stale = cutoff is not None and _expired(rec, cutoff)
+            if stale or (since is not None and rec["seq"] <= since):
                 break
             out.append(rec)
             if len(out) >= limit:
@@ -1269,11 +1273,8 @@ def _engagement(nicks: Sequence[str]) -> dict:
     n = len(nicks)
     if not n:  # no parsable record in the window: no data, which is not the same as zero
         return {"window": 0, "zero_response_share": None, "nick_diversity": None}
-    return {
-        "window": n,
-        "zero_response_share": round(_unanswered(nicks) / n, 4),
-        "nick_diversity": round(len(set(nicks)) / n, 4),
-    }
+    z, d = round(_unanswered(nicks) / n, 4), round(len(set(nicks)) / n, 4)
+    return {"window": n, "zero_response_share": z, "nick_diversity": d}
 
 
 def _rollup(windows: list[Sequence[str]]) -> dict:
