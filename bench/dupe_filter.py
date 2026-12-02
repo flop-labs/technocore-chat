@@ -321,16 +321,18 @@ def analyse_room_file(path: str, min_length: int, max_copies: int, window: float
     for text, n in counts.most_common(6):
         print(f"  x{n:<4} len={len(text):<4} {text[:70]}")
 
-    # Record timestamps when they parse (the store writes UTC microseconds), so the
-    # window arithmetic runs on the room's real pacing; even index spacing only as the
-    # fallback for a file this store did not write.
+    # Record timestamps when they parse (the store writes UTC microseconds; an older
+    # writer's whole seconds are the same clock spelled shorter), so the window
+    # arithmetic runs on the room's real pacing; even index spacing only as the
+    # fallback for a file with no usable clock at all.
     def _when(i: int, rec: dict) -> float:
         raw = rec.get("ts")
         if isinstance(raw, str):
-            try:
-                return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S.%fZ").timestamp()
-            except ValueError:
-                pass
+            for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+                try:
+                    return datetime.strptime(raw, fmt).timestamp()
+                except ValueError:
+                    continue
         return 1000.0 + i * (SPAN / len(records))
 
     limit._dupes.clear()
