@@ -1551,8 +1551,9 @@ def _condition(source: Mapping[str, object]) -> tuple[str | None, bool]:
 
     Two forms, because one cannot express both: `if_absent` means "only if nothing is
     there" (create), `if=<text>` means "only if it still holds exactly this" (replace).
-    An empty string is a legal note value, so absence cannot be encoded as `if=` — hence
-    the separate flag rather than a sentinel.
+    Absence cannot be encoded as `if=`: an empty `if=` is a condition of its own ("only
+    if the current value is empty"), and no write lane can store an empty value for it to
+    match — `clean_text` refuses one — hence the separate flag rather than a sentinel.
 
     Both are semantic under the input doctrine (docs/design.md §3.5), so all three ways of
     getting them wrong are refused rather than guessed at. An unrecognised `if_absent`
