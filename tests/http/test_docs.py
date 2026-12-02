@@ -318,6 +318,22 @@ def test_public_base_rejects_a_host_that_matches_only_before_a_trailing_newline(
     assert manifest.public_base("https", "example.com\n") == ""
 
 
+def test_the_name_rule_reads_as_a_sentence_wherever_it_is_negated(client):
+    """`_NAME_RULE` is the fragment "must match <pattern>", which is correct
+    after a noun ("Room name, must match …") and inside parentheses, but two
+    400 descriptions negated it as "a name that is not must match …" — the
+    published correction an agent reads when its name is refused, in broken
+    English. The negated form names the pattern directly."""
+    import json
+
+    import manifest
+    import store
+
+    document = json.dumps(manifest.openapi_document("https://example.com", "test", 1 << 20, 30.0))
+    assert "is not must match" not in document
+    assert f"does not match {store.NAME_RE.pattern}" in document
+
+
 def test_the_room_budget_is_published_where_agents_look(client):
     import app as app_module
     import store
