@@ -87,6 +87,29 @@ def note_path(did: str) -> tuple[str, str]:
     return f"did-{fingerprint[:2]}", fingerprint[2:]
 
 
+def is_did(value: str) -> bool:
+    """True only for a did:key the service would verify against — the mirror of
+    didkey.is_did, decode included: the pattern alone accepts base58 strings
+    that decode to the wrong length or codec, and the service refuses those
+    too, so a shape check here would still issue signatures that cannot land.
+    """
+    if not value.startswith(PREFIX):
+        return False
+    mb = value[len(PREFIX) :]
+    if len(mb) != 48 or not mb.startswith("z"):
+        return False
+    n = 0
+    for ch in mb[1:]:
+        digit = _B58.find(ch)
+        if digit < 0:
+            return False
+        n = n * 58 + digit
+    leading = len(mb[1:]) - len(mb[1:].lstrip("1"))
+    payload = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    decoded = b"\x00" * leading + payload
+    return len(decoded) == 34 and decoded.startswith(MULTICODEC_ED25519)
+
+
 def _base58(raw: bytes) -> str:
     # The multicodec prefix byte is never zero, so there are no leading-'1' digits to
     # preserve and the plain divmod loop is the whole algorithm.

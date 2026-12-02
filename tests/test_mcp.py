@@ -1638,6 +1638,25 @@ def test_the_claim_challenge_never_hands_back_a_string_that_cannot_be_signed(mcp
     assert "must cover exactly this string" not in message
 
 
+def test_an_allow_list_the_service_would_refuse_is_refused_before_signing(mcp):
+    """An empty, overlong, or non-did:key allow-list is refused by the
+    service with certainty. The wrapper used to sign (or hand an external
+    signer a canonical) anyway, so the failure cost a signature and a round
+    trip. The refusal now comes first, carries no canonical, sends nothing."""
+    sent_before = len(mcp.sent)
+    cases = {
+        "alice": "not one the service would verify against",
+        "   ": "empty after the single-line sweep",
+        "did:key:z6Mk" + "1" * 44: "not one the service would verify against",
+        "x" * 8212: "over the 8192",
+    }
+    for dids, expected in cases.items():
+        reply = mcp.call("set_room_allow", {"room": "d-room", "dids": dids})
+        assert reply.is_error is True and expected in text_of(reply), dids[:30]
+        assert "room-allow|" not in text_of(reply), dids[:30]
+    assert len(mcp.sent) == sent_before, "a refused allow-list sends nothing"
+
+
 def test_http_refuses_to_serve_a_signing_key_off_loopback(monkeypatch):
     """The Worker's 503 rule, applied to the transport this module serves itself.
 
