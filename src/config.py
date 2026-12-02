@@ -41,6 +41,18 @@ def _finite_env(name: str, default: str) -> float:
     return value
 
 
+def _bool_env(name: str, default: str) -> bool:
+    """A boolean from the environment, or refuse to start. `!= "0"` reads every spelling
+    an operator writes to turn a knob off — `false`, `off`, `no` — as on, and a typo the
+    same way, so the deployment believes it made a trade it never did."""
+    raw = os.environ.get(name, default).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean, got {raw!r}")
+
+
 ROOT = Path(os.environ.get("CHAT_ROOT", "/data"))
 
 # Floored at 1: the bucket arithmetic divides by this, so a zero or negative value
@@ -102,7 +114,7 @@ STATIC_CACHE_SECONDS = max(0, int(os.environ.get("CHAT_STATIC_CACHE_SECONDS", "3
 # Whether a room append fsyncs before the 200 — the write-throughput ceiling on one
 # disk. 0 trades a host-crash window (the final moments of appends) for headroom;
 # torn-tail healing bounds a cut-short write to one record. Compaction always fsyncs.
-FSYNC = os.environ.get("CHAT_FSYNC", "1") != "0"
+FSYNC = _bool_env("CHAT_FSYNC", "1")
 # Empty by default, and that default is a security property rather than a convenience.
 # A client-supplied header is only trustworthy when the origin cannot be reached except
 # through the proxy that sets it; if anyone can hit the container directly they mint a
