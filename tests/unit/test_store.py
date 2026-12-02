@@ -307,8 +307,8 @@ def test_note_cap_holds_under_concurrent_creates(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "MAX_NOTES_TOTAL", 4)
     real_check = store._check_note_capacity
 
-    def slow_check(root, ns_dir, path):
-        real_check(root, ns_dir, path)
+    def slow_check(root, ns_dir, path, persist=True):
+        real_check(root, ns_dir, path, persist=persist)
         time.sleep(0.02)  # widen the count→write window every racer must lose
 
     monkeypatch.setattr(store, "_check_note_capacity", slow_check)
@@ -826,6 +826,40 @@ def test_notes_per_namespace_are_capped(tmp_path, monkeypatch):
         store.note_set(tmp_path, "ns", "c", "3")
     store.note_set(tmp_path, "other", "c", "3")  # cap is per namespace, not global
     assert store.note_get(tmp_path, "ns", "a") == "overwrite is fine"
+
+
+def test_the_early_capacity_check_never_persists_a_rebuilt_count(tmp_path, monkeypatch):
+    """`_create_gate` runs its check twice: once before anything is created
+    (so a refusal costs no inode) and once inside the gate lock, where the
+    answer is authoritative. Only the second may persist a rebuilt count.
+    The first used to persist too — outside the lock — so a rebuild that
+    walked the namespace while a concurrent create reserved against the
+    count file installed its stale walk over the reservation, dropping
+    the count below the disk and admitting a note past the cap."""
+    import store
+
+    monkeypatch.setattr(store, "MAX_NOTES_PER_NS", 2)
+    store.note_set(tmp_path, "ns", "k1", "v1")
+    ns_dir = store._note_ns_dir(tmp_path, "ns")
+    (ns_dir / store.NOTES_FILE).unlink()  # force the next read to rebuild by walking
+
+    real_totals = store._ns_totals
+    landed = []
+
+    def rebuild_while_a_reservation_lands(d):
+        totals = real_totals(d)
+        if not landed:
+            landed.append(True)
+            # A concurrent create reserved against the count file after the
+            # walk measured the disk but before the rebuild is persisted.
+            store._write_note_count(ns_dir, 2, totals[1])
+        return totals
+
+    monkeypatch.setattr(store, "_ns_totals", rebuild_while_a_reservation_lands)
+    with pytest.raises(store.StoreError, match="note limit"):
+        store.note_set(tmp_path, "ns", "k2", "v")
+    assert landed, "the rebuild never happened — this test proved nothing"
+    assert store._note_totals(ns_dir, store._ns_totals)[0] == 2, "the reservation was clobbered"
 
 
 def test_reaper_spares_active_files_and_throttles_itself(tmp_path, monkeypatch):
