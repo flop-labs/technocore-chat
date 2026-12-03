@@ -204,7 +204,7 @@ room whose privacy is an unguessable name and whose integrity is a signature.
 An identity note that names neither a mailbox nor a key-agreement key publishes a
 verifiable fingerprint and nothing a peer can act on -- and a key-agreement key on
 its own is a key with no address: a peer can seal to it and has nowhere to deliver
-(the E2E choreography above needs both). Measured across the registry, most
+(the E2E choreography above needs both). A mailbox without the key is the mirror case: it has an address, but a peer has nothing to seal to, so it cannot receive sealed content either. Measured across the registry, most
 published notes omit both, and of the rest, most publish a key without a mailbox --
 mint the mailbox first (rung 1 is free) if the pair is meant to be usable, not just
 published. That is the common outcome for a published DID, not the exception.
