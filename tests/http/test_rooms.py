@@ -976,7 +976,7 @@ def test_a_claimant_that_read_no_owner_cannot_unlink_the_winners_allow_list(clie
         "note_get",
         lambda root, ns, key: None if ns == store.OWNERS_NS else real(root, ns, key),
     )
-    assert app_module._note_write_gate(store.OWNERS_NS, "d-race", loser, loser) is None
+    assert app_module._note_write_gate(store.OWNERS_NS, "d-race", loser, loser)[0] is None
     monkeypatch.setattr(store, "note_get", real)
     assert friend in client.get("/kv/room-allow/d-race").text, "the winner's list survives"
 
