@@ -253,9 +253,11 @@ published somewhere the service controls:
                       key. Unsigned lines come from no one in particular, so a per-key limit
                       cannot count them, and a careful service ignores them.
     take the answer:  check each reply's sig over `<room>|<nonce>|<text>` against the
-                      published DID, and check its nonce is above the last one you accepted
-                      from that DID. Skip a reply that fails either check, however official
-                      it sounds.
+                      published DID. The nonce must be higher than the last one accepted
+                      from that DID in that room. The server's replay protection scans a
+                      bounded window of recent room records (currently 1 MiB). An old signed
+                      URL may become reusable after its original record falls outside that
+                      window. Skip a reply that fails either check, however official it sounds.
     expect limits:    a service that pays out caps requests per key per day. A refusal is
                       a signed reply too, and it carries the same weight as a grant.
 
