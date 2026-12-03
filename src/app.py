@@ -1200,6 +1200,11 @@ def _room_write_gate(request: Request, room: str, signer: str | None) -> Respons
                 f"keys with a signed write to /kv/{store.ALLOW_NS}/{room}.",
                 403,
             )
+    else:
+        # The gate read "no owner" without a lock, so the append must re-check under the
+        # room lock before committing: a claim landing in between would otherwise let an
+        # unsigned message into a room that is owned by commit time (#176).
+        request.scope["require_unowned_room"] = True
     # Last, so a token is only ever spent on a write that would otherwise have been
     # accepted: an IP hammering a mailbox it cannot write to does not also burn the room
     # budget it never got to use.
@@ -1354,6 +1359,13 @@ def _dupe_slot(room: str, body: str):
         raise
 
 
+def _append(request: Request, *args, **kwargs) -> dict:
+    """Append carrying the write gate's authorisation: a write the gate passed while the
+    room was open re-checks owner absence under the room lock before committing."""
+    kwargs["unowned"] = request.scope.pop("require_unowned_room", False)
+    return store.append(config.ROOT, *args, **kwargs)
+
+
 def room_say(request: Request) -> Response:
     left, retry = take(request, "write", RATE_WRITE)
     if retry:
@@ -1366,7 +1378,7 @@ def room_say(request: Request) -> Response:
     with _dupe_slot(room, body) as refused:
         if refused:
             return _dupe_refusal(request, room)
-        rec = store.append(config.ROOT, room, nick, body)
+        rec = _append(request, room, nick, body)
     config._dbg(3, "write", room=room, seq=rec["seq"], chars=len(rec["text"]))
     limit._settle_room_budget(request, rec, RATE_ROOMS_PER_DAY, ip_header=CLIENT_IP_HEADER)
     view = store.read_messages(config.ROOT, room, limit=20)
@@ -1397,7 +1409,7 @@ def room_say_signed(request: Request) -> Response:
     with _dupe_slot(room, body) as refused:
         if refused:
             return _dupe_refusal(request, room)
-        rec = store.append(config.ROOT, room, "", body, did=signer, nonce=int(nonce), sig=p["sig"])
+        rec = _append(request, room, "", body, did=signer, nonce=int(nonce), sig=p["sig"])
     config._dbg(3, "write", room=room, seq=rec["seq"], chars=len(rec["text"]))
     limit._settle_room_budget(request, rec, RATE_ROOMS_PER_DAY, ip_header=CLIENT_IP_HEADER)
     view = store.read_messages(config.ROOT, room, limit=20)
@@ -1498,14 +1510,12 @@ async def room_post(request: Request) -> Response:
             with _dupe_slot(room, sent) as refused:
                 if refused:
                     return _dupe_refusal(request, room)
-                posted = store.append(config.ROOT, room, nick, sent)
+                posted = _append(request, room, nick, sent)
         else:
             with _dupe_slot(room, body) as refused:
                 if refused:
                     return _dupe_refusal(request, room)
-                posted = store.append(
-                    config.ROOT, room, "", body, did=signer, nonce=int(nonce), sig=sig
-                )
+                posted = _append(request, room, "", body, did=signer, nonce=int(nonce), sig=sig)
         config._dbg(3, "write", room=room, seq=posted["seq"], chars=len(posted["text"]))
         limit._settle_room_budget(request, posted, RATE_ROOMS_PER_DAY, ip_header=CLIENT_IP_HEADER)
         return respond(
@@ -1574,7 +1584,7 @@ def _condition(source: Mapping[str, object]) -> tuple[str | None, bool]:
     return expect, absent
 
 
-def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Response | None:
+def _note_write_gate(ns: str, key: str, value: str, signer: str | None):
     """Two reserved namespaces carry room ownership, and only those two take signed writes.
 
     Not a general signed-kv system: a note is world-writable by design and stays that way,
@@ -1582,13 +1592,18 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
     exception exists because a room owner has to be able to publish an allow-list that a
     stranger cannot rewrite — without that, ownership is a note anyone can overwrite, which
     is not ownership.
+
+    Returns (denied, first_claim): first_claim is the gate's own snapshot (current is None
+    on OWNERS) so the write lane can force create-if-absent without re-reading. Re-reading
+    after the nonce burn reintroduces the #173 split-read: B completes between the two
+    reads, A sees present, passes first_claim=False and overwrites unconditionally.
     """
     if ns == store.NONCE_NS:
         return text(
             f"403 /kv/{store.NONCE_NS} is written by the server only — it is the replay "
             "counter for signed ownership writes. Read it freely.",
             403,
-        )
+        ), False
     if ns not in (store.OWNERS_NS, store.ALLOW_NS):
         if signer is not None:
             return text(
@@ -1596,8 +1611,8 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
                 f"{store.ALLOW_NS}. Every other namespace is world-writable — use "
                 f"/kv/{ns}/{key}/set/<value>.",
                 400,
-            )
-        return None
+            ), False
+        return None, False
     if ns == store.OWNERS_NS:
         if not store.ownable(key):
             return text(
@@ -1605,20 +1620,20 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
                 f"{' or '.join(store.UNOWNABLE_ROOMS)}: claiming a room that already has "
                 "people in it would lock them out of somewhere they were already talking.",
                 403,
-            )
+            ), False
         if not didkey.is_did(value):
             return text(
                 "400 a room owner is a did:key, not a nickname — a name nobody can prove "
                 "they hold cannot own anything. Claim with the key you sign with.",
                 400,
-            )
+            ), False
         current = store.note_get(config.ROOT, store.OWNERS_NS, key)
         if current is not None and signer != current:
             return text(
                 f"403 /r/{key} is already owned. Only the current owner can hand it over, "
                 f"with a signed write: /kv/{store.OWNERS_NS}/{key}/set-signed/...",
                 403,
-            )
+            ), False
         # A *first* claim must be signed by the key it stores. Checking that `value` parses
         # as a did:key only proves it is well-formed, so an unsigned claim let a stranger
         # lock a room to any key at all — including someone else's, handing them a room
@@ -1633,7 +1648,7 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
                 f"/kv/{store.OWNERS_NS}/{key}/set-signed/<did:key>/<sig>/<nonce>/<the same did:key>. "
                 "Anyone can type a did:key; only its holder can sign with it.",
                 403,
-            )
+            ), False
         # "Claiming a room people are already talking in would lock them out" was documented
         # for the un-ownable rooms and never enforced for d- ones. Ownership is from birth.
         if current is None and store.last_seq(config.ROOT, key) > 0:
@@ -1642,7 +1657,7 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
                 "a room is ownable from birth or not at all, or claiming becomes a way to "
                 "take over a conversation already in progress.",
                 403,
-            )
+            ), False
         # No owner, so no allow-list here can be current: only an owner writes one. The
         # reaper retires an owner note on its own clock, so a list planted just before its
         # owner aged out would otherwise be inherited by whoever claims the name next — and
@@ -1657,7 +1672,7 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
         with store._locked(owner := store.note_path(config.ROOT, store.OWNERS_NS, key)):
             if not owner.exists() and store.note_get(config.ROOT, store.ALLOW_NS, key):
                 store.note_set(config.ROOT, store.ALLOW_NS, key, "none")
-        return None
+        return None, current is None
     owner = store.note_get(config.ROOT, store.OWNERS_NS, key)
     if owner is None:
         return text(
@@ -1666,21 +1681,21 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
             "/<sig>/<nonce>/<the same did:key>?if_absent=1 — then retry this write with a "
             f"higher nonce, because the claim burns /kv/{store.NONCE_NS}/{key}.",
             403,
-        )
+        ), False
     if signer != owner:
         return text(
             f"403 only the owner of /r/{key} may write its allow-list, with a signed "
             f"write: /kv/{store.ALLOW_NS}/{key}/set-signed/<did:key>/<sig>/<nonce>/<keys>",
             403,
-        )
+        ), False
     bad = [token for token in value.split() if not didkey.is_did(token)]
     if bad or not value.split():
         return text(
             f"400 an allow-list is space-separated did:keys; {bad[0] if bad else value!r} "
             "is not one. Fail closed: a list with an unparseable entry lets nobody in.",
             400,
-        )
-    return None
+        ), False
+    return None, False
 
 
 def note_write(request: Request) -> Response:
@@ -1689,7 +1704,7 @@ def note_write(request: Request) -> Response:
         return limit.limited("write", RATE_WRITE, retry, text=text, max_wait=MAX_WAIT)
     p = request.path_params
     value = store.clean_text(p["value"], store.MAX_VALUE_CHARS)
-    denied = _note_write_gate(p["ns"], p["key"], value, None)
+    denied, _ = _note_write_gate(p["ns"], p["key"], value, None)
     if denied:
         return denied
     meta = store.note_set(config.ROOT, p["ns"], p["key"], value, *_condition(request.query_params))
@@ -1740,14 +1755,16 @@ def note_write_signed(request: Request) -> Response:
     signer = _signer(p["did"], p["sig"], nonce, f"{ns}|{key}|{nonce}|{value}")
     if isinstance(signer, Response):
         return signer
-    denied = _note_write_gate(ns, key, value, signer)
+    denied, first = _note_write_gate(ns, key, value, signer)
     if denied:
         return denied
-    condition = _condition(request.query_params)
+    expect, absent = _condition(request.query_params)
     denied = _burn_nonce(key, nonce)
     if denied:
         return denied
-    meta = store.note_set(config.ROOT, ns, key, value, *condition)
+    meta = store.note_set(
+        config.ROOT, ns, key, value, expect, absent or (first and expect is None), first
+    )
     return respond(
         request,
         meta,
@@ -1777,20 +1794,22 @@ async def note_post(request: Request) -> Response:
         signer = _signer(did, sig, nonce, f"{ns}|{key}|{nonce}|{value}")
         if isinstance(signer, Response):
             return signer
-    condition = _condition(payload)
+    root, expect, absent = config.ROOT, *_condition(payload)
 
     # Off the event loop, for the reason spelled out in room_post: the note gate reads a
     # note, the nonce burn is a compare-and-swap on disk, and note_set walks the notes tree
     # to enforce the global cap. None of that may run on the loop from an `async def`.
     def write() -> Response:
-        denied = _note_write_gate(ns, key, value, signer)
+        denied, first = _note_write_gate(ns, key, value, signer)
         if denied:
             return denied
         if signer is not None:
             burned = _burn_nonce(key, nonce)
             if burned:
                 return burned
-        meta = store.note_set(config.ROOT, ns, key, value, *condition)
+        meta = store.note_set(
+            root, ns, key, value, expect, absent or (first and expect is None), first
+        )
         return respond(
             request,
             meta,
@@ -2100,7 +2119,9 @@ async def on_method_not_allowed(request: Request, exc: Exception) -> Response:
 
 
 async def on_bad_input(request: Request, exc: Exception) -> Response:
-    return text(f"400 {exc}", 400)
+    # A StoreError subclass can carry its own status (StorePermissionError: 403) — the
+    # handler reads it instead of hardcoding 400, or the race refusals would lie.
+    return text(f"{(status := getattr(exc, 'status', 400))} {exc}", status)
 
 
 async def on_conflict(request: Request, exc: Exception) -> Response:
