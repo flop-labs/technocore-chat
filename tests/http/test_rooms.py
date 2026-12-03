@@ -819,6 +819,59 @@ def test_a_room_with_messages_can_no_longer_be_claimed(client):
     assert client.get("/r/d-busy/say/bob/still%20here").status_code == 200
 
 
+def test_a_first_message_landing_during_a_claim_keeps_the_room_open(client, tmp_path, monkeypatch):
+    """#176, interleaving A: a message landing after the claim's `last_seq == 0` check but
+    before the owner note is written must not produce an owned conversation — the claim
+    is refused inside the shared boundary and the room stays open."""
+    import store
+
+    did, sign = _keypair()
+    real_last_seq = store.last_seq
+    raced = []
+
+    def first_read_sees_a_message(root, room):
+        if room == "d-racebirth" and not raced:
+            raced.append(True)
+            store.append(root, room, "alice", "first word")
+            return 0
+        return real_last_seq(root, room)
+
+    monkeypatch.setattr(store, "last_seq", first_read_sees_a_message)
+    r = _claim(client, "d-racebirth", did, sign)
+    assert raced, "the race never happened -- this test proved nothing"
+    assert r.status_code == 403 and "already has messages" in r.text
+    assert store.note_get(tmp_path, store.OWNERS_NS, "d-racebirth") is None
+    assert client.get("/r/d-racebirth/say/bob/still%20here").status_code == 200
+
+
+def test_a_claim_landing_during_the_first_message_blocks_that_unsigned_write(
+    client, tmp_path, monkeypatch
+):
+    """#176, interleaving B: a claim landing after an unsigned writer passed the room
+    write gate but before append commits must not let the unsigned message into a room
+    that is owned by commit time."""
+    import app as app_module
+    import store
+
+    did, sign = _keypair()
+    raced = []
+    real_gate = app_module._room_write_gate
+
+    def claim_lands_first(request, room, signer):
+        verdict = real_gate(request, room, signer)
+        if room == "d-raceclaim" and verdict is None and not raced:
+            raced.append(True)
+            store.note_set(tmp_path, store.OWNERS_NS, "d-raceclaim", did, expect_absent=True)
+        return verdict
+
+    monkeypatch.setattr(app_module, "_room_write_gate", claim_lands_first)
+    r = client.get("/r/d-raceclaim/say/alice/hello")
+    assert raced, "the race never happened -- this test proved nothing"
+    assert r.status_code == 403 and "ownership changed" in r.text
+    assert store.note_get(tmp_path, store.OWNERS_NS, "d-raceclaim") == did
+    assert store.last_seq(tmp_path, "d-raceclaim") == 0
+
+
 def test_a_nickname_cannot_own_a_room(client):
     r = client.get("/kv/room-owners/d-bounty/set/alice?if_absent=1")
     assert r.status_code == 400 and "did:key" in r.text

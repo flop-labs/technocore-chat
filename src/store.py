@@ -20,7 +20,7 @@ import time
 import unicodedata
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -339,6 +339,12 @@ class StoreConflictError(ValueError):
     def __init__(self, message: str, current: str | None) -> None:
         super().__init__(message)
         self.current = current
+
+
+class StorePermissionError(StoreError):
+    """A write lost an authorization race. Maps to HTTP 403."""
+
+    status = 403
 
 
 def valid_name(name: str) -> str:
@@ -2528,6 +2534,7 @@ def append(
     did: str | None = None,
     nonce: int | None = None,
     sig: str | None = None,
+    unowned: bool = False,
 ) -> dict:
     """Append a message, and announce the room the first time it appears.
 
@@ -2544,7 +2551,7 @@ def append(
     primitive that already exists does the rest — `?since=` for incremental reads,
     `?format=json`, `?wait=` for near-real-time, ring retention, the same rate limits.
     """
-    rec, created = _write_record(root, room, nick, text, did=did, nonce=nonce, sig=sig)
+    rec, created = _write_record(root, room, nick, text, did, nonce, sig, unowned)
     # Counted here rather than in `_write_record`, so the server's own announcements
     # (`_log_event` writes one per created room) never inflate the message count. This
     # counts what callers wrote, which is what "new messages" has to mean.
@@ -2614,6 +2621,7 @@ def _write_record(
     did: str | None = None,
     nonce: int | None = None,
     sig: str | None = None,
+    unowned: bool = False,
 ) -> tuple[dict, bool]:
     """Write one record. Returns (record, created) — `created` is True when this call is
     what brought the room into existence, which is the signal `append` announces on."""
@@ -2657,6 +2665,10 @@ def _write_record(
         # Under the lock, before the write: two concurrent first-writers must not both
         # decide they created the room and announce it twice.
         created = not path.exists()
+        # Also under the lock: a write authorised while the room was open must not commit
+        # after ownership changed — the gate's read is stale by the time the lock is held.
+        if unowned and note_get(root, OWNERS_NS, room) is not None:
+            raise StorePermissionError("ownership changed while waiting; retry signed")
         # Also under the lock, or two concurrent replays of one captured URL would both
         # read the same "last nonce" and both write.
         if did is not None:
@@ -2750,6 +2762,7 @@ def note_set(
     value: str,
     expect: str | None = None,
     expect_absent: bool = False,
+    claim_owner: bool = False,
 ) -> dict:
     """Write a note, optionally only if it still holds what the caller last read.
 
@@ -2759,10 +2772,12 @@ def note_set(
     (create-if-missing) close that, and both are evaluated *inside* the lock: doing the
     comparison outside it would reintroduce exactly the race being fixed.
 
-    What this deliberately does NOT provide: ownership fencing. A caller that wins a CAS
-    and then stalls can still act on a claim another caller has since taken over, because
-    nothing revokes the first caller's belief. CAS orders writes; it does not order the
-    side effects those writes describe.
+    Ownership fencing is opt-in, not default: `claim_owner` makes a first claim take the
+    room lock and re-check `last_seq == 0` inside it, so a message landing between the
+    gate's read and this write is refused instead of producing an owned conversation.
+    Without it, a caller that wins a CAS and then stalls can still act on a claim
+    another caller has since taken over, because nothing revokes the first caller's
+    belief. CAS orders writes; it does not order the side effects those writes describe.
     """
     path = note_path(root, ns, key)
     ns_dir = _note_ns_dir(root, ns)
@@ -2781,15 +2796,23 @@ def note_set(
     # was worth avoiding and nothing more. The check inside the gate was always the
     # authoritative one, and it still runs in `__enter__`, strictly before `_locked(path)` is
     # entered — so a refusal leaves no sidecar lock and no namespace directory behind.
-    with _create_gate(
-        root / NOTES_FILE,
-        path,
-        lambda: _check_note_capacity(root, ns_dir, path),
-        lambda d: _count_new_note(root, ns_dir, len(value.encode("utf-8")), d),
+    # A first claim takes the room lock too, so the birth check and the owner write share
+    # one boundary with the first message's append. Without it the claim is a split read.
+    room_lock = _locked(room_path(root, key)) if claim_owner else nullcontext()
+    with (
+        room_lock,
+        _create_gate(
+            root / NOTES_FILE,
+            path,
+            lambda: _check_note_capacity(root, ns_dir, path),
+            lambda d: _count_new_note(root, ns_dir, len(value.encode("utf-8")), d),
+        ),
     ):
-        if expect_absent or expect is not None:
+        if claim_owner and last_seq(root, key):
+            raise StorePermissionError(f"/r/{key} already has messages")
+        if claim_owner or expect_absent or expect is not None:
             current = path.read_text(encoding="utf-8") if path.exists() else None
-            if expect_absent and current is not None:
+            if (claim_owner or expect_absent) and current is not None:
                 config._dbg(2, "cas_conflict", ns=ns, key=key, found="exists")
                 raise StoreConflictError(f"note {ns}/{key} already exists", current)
             if expect is not None and current != expect:

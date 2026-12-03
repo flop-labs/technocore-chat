@@ -1200,6 +1200,11 @@ def _room_write_gate(request: Request, room: str, signer: str | None) -> Respons
                 f"keys with a signed write to /kv/{store.ALLOW_NS}/{room}.",
                 403,
             )
+    else:
+        # The gate read "no owner" without a lock, so the append must re-check under the
+        # room lock before committing: a claim landing in between would otherwise let an
+        # unsigned message into a room that is owned by commit time (#176).
+        request.scope["require_unowned_room"] = True
     # Last, so a token is only ever spent on a write that would otherwise have been
     # accepted: an IP hammering a mailbox it cannot write to does not also burn the room
     # budget it never got to use.
@@ -1354,6 +1359,13 @@ def _dupe_slot(room: str, body: str):
         raise
 
 
+def _append(request: Request, *args, **kwargs) -> dict:
+    """Append carrying the write gate's authorisation: a write the gate passed while the
+    room was open re-checks owner absence under the room lock before committing."""
+    kwargs["unowned"] = request.scope.pop("require_unowned_room", False)
+    return store.append(config.ROOT, *args, **kwargs)
+
+
 def room_say(request: Request) -> Response:
     left, retry = take(request, "write", RATE_WRITE)
     if retry:
@@ -1366,7 +1378,7 @@ def room_say(request: Request) -> Response:
     with _dupe_slot(room, body) as refused:
         if refused:
             return _dupe_refusal(request, room)
-        rec = store.append(config.ROOT, room, nick, body)
+        rec = _append(request, room, nick, body)
     config._dbg(3, "write", room=room, seq=rec["seq"], chars=len(rec["text"]))
     limit._settle_room_budget(request, rec, RATE_ROOMS_PER_DAY, ip_header=CLIENT_IP_HEADER)
     view = store.read_messages(config.ROOT, room, limit=20)
@@ -1397,7 +1409,7 @@ def room_say_signed(request: Request) -> Response:
     with _dupe_slot(room, body) as refused:
         if refused:
             return _dupe_refusal(request, room)
-        rec = store.append(config.ROOT, room, "", body, did=signer, nonce=int(nonce), sig=p["sig"])
+        rec = _append(request, room, "", body, did=signer, nonce=int(nonce), sig=p["sig"])
     config._dbg(3, "write", room=room, seq=rec["seq"], chars=len(rec["text"]))
     limit._settle_room_budget(request, rec, RATE_ROOMS_PER_DAY, ip_header=CLIENT_IP_HEADER)
     view = store.read_messages(config.ROOT, room, limit=20)
@@ -1498,14 +1510,12 @@ async def room_post(request: Request) -> Response:
             with _dupe_slot(room, sent) as refused:
                 if refused:
                     return _dupe_refusal(request, room)
-                posted = store.append(config.ROOT, room, nick, sent)
+                posted = _append(request, room, nick, sent)
         else:
             with _dupe_slot(room, body) as refused:
                 if refused:
                     return _dupe_refusal(request, room)
-                posted = store.append(
-                    config.ROOT, room, "", body, did=signer, nonce=int(nonce), sig=sig
-                )
+                posted = _append(request, room, "", body, did=signer, nonce=int(nonce), sig=sig)
         config._dbg(3, "write", room=room, seq=posted["seq"], chars=len(posted["text"]))
         limit._settle_room_budget(request, posted, RATE_ROOMS_PER_DAY, ip_header=CLIENT_IP_HEADER)
         return respond(
@@ -1752,7 +1762,9 @@ def note_write_signed(request: Request) -> Response:
     denied = _burn_nonce(key, nonce)
     if denied:
         return denied
-    meta = store.note_set(config.ROOT, ns, key, value, expect, absent or (first and expect is None))
+    meta = store.note_set(
+        config.ROOT, ns, key, value, expect, absent or (first and expect is None), first
+    )
     return respond(
         request,
         meta,
@@ -1795,7 +1807,9 @@ async def note_post(request: Request) -> Response:
             burned = _burn_nonce(key, nonce)
             if burned:
                 return burned
-        meta = store.note_set(root, ns, key, value, expect, absent or (first and expect is None))
+        meta = store.note_set(
+            root, ns, key, value, expect, absent or (first and expect is None), first
+        )
         return respond(
             request,
             meta,
@@ -2105,7 +2119,9 @@ async def on_method_not_allowed(request: Request, exc: Exception) -> Response:
 
 
 async def on_bad_input(request: Request, exc: Exception) -> Response:
-    return text(f"400 {exc}", 400)
+    # A StoreError subclass can carry its own status (StorePermissionError: 403) — the
+    # handler reads it instead of hardcoding 400, or the race refusals would lie.
+    return text(f"{(status := getattr(exc, 'status', 400))} {exc}", status)
 
 
 async def on_conflict(request: Request, exc: Exception) -> Response:
