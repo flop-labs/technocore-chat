@@ -83,6 +83,46 @@ def test_a_writer_stalled_through_the_whole_arm_fails_it(rooms, monkeypatch):
         bench.contended(root, limit=4, reps=1, writers=1, deep=2)
 
 
+def test_a_first_write_stall_does_not_hide_a_peer_failure(rooms, monkeypatch):
+    # If writer 0 blocks inside its first _write_record, a peer failure must still
+    # surface. Waiting only on that first event would hang, and the arm would never
+    # reach failed() or cleanup. The blocked writer is released so join can finish.
+    bench, root = rooms
+    real = store._write_record
+    entered = threading.Event()
+    release = threading.Event()
+
+    def wrapped(*args, **kwargs):
+        name = args[1]
+        if name == "bench-d000000":
+            entered.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test never released the blocked writer")
+            return real(*args, **kwargs)
+        if name == "bench-d000001":
+            raise OSError("injected write failure")
+        return real(*args, **kwargs)
+
+    def unblock():
+        if entered.wait(timeout=5):
+            time.sleep(0.05)
+            release.set()
+
+    monkeypatch.setattr(store, "_write_record", wrapped)
+    helper = threading.Thread(target=unblock, daemon=True)
+    helper.start()
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="a writer failed") as caught:
+            bench.contended(root, limit=4, reps=3, writers=2, deep=2)
+        assert isinstance(caught.value.__cause__, OSError)
+        # Must not sit on the blocked first-write event until the 5s startup bound.
+        assert time.monotonic() - t0 < 2
+    finally:
+        release.set()
+        helper.join(timeout=1)
+
+
 def test_healthy_writers_still_produce_a_row(rooms):
     bench, root = rooms
     row = bench.contended(root, limit=4, reps=3, writers=2, deep=2)

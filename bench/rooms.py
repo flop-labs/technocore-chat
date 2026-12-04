@@ -165,9 +165,20 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
             started.append(t)
         # Time nothing until every writer has landed a write. Otherwise a small store's arm
         # can finish before the first append and report the cold case as contended.
+        # Bound the wait and look at peer errors each tick: a writer blocked on its
+        # first write must not hide a failure already recorded by another, and the
+        # caller must not wait forever for a first event that will never be set.
+        start_by = time.monotonic() + 5
         for t, first in zip(started, landed, strict=True):
             while not first.wait(0.01) and t.is_alive():
-                pass
+                if error := failed():
+                    raise error from errors[0]
+                if time.monotonic() >= start_by:
+                    raise RuntimeError("contended arm: a writer did not start")
+            if error := failed():
+                raise error from errors[0]
+            if not first.is_set():
+                raise RuntimeError("contended arm: a writer did not start")
         if error := failed():
             raise error from errors[0]
         before = sum(done)
