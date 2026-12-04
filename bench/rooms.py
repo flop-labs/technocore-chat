@@ -154,12 +154,18 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
         return None
 
     threads = [threading.Thread(target=churn, args=(i,), daemon=True) for i in range(n)]
-    for t in threads:
-        t.start()
+    started: list[threading.Thread] = []
     try:
+        # Start under the cleanup boundary and record only threads that actually
+        # started. A later start() raising used to leave an earlier writer running
+        # because this loop sat outside the try/finally, and joining an unstarted
+        # thread would raise and mask the original exception.
+        for t in threads:
+            t.start()
+            started.append(t)
         # Time nothing until every writer has landed a write. Otherwise a small store's arm
         # can finish before the first append and report the cold case as contended.
-        for t, first in zip(threads, landed, strict=True):
+        for t, first in zip(started, landed, strict=True):
             while not first.wait(0.01) and t.is_alive():
                 pass
         if error := failed():
@@ -169,7 +175,7 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
         during = sum(done) - before
     finally:
         stop.set()
-        for t in threads:
+        for t in started:
             t.join(timeout=5)
     if error := failed():
         raise error from errors[0]

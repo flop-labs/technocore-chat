@@ -11,6 +11,7 @@ contended label. These drive the real `contended` against a small real store.
 import importlib.util
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -87,3 +88,46 @@ def test_healthy_writers_still_produce_a_row(rooms):
     row = bench.contended(root, limit=4, reps=3, writers=2, deep=2)
     assert set(row) == {"median", "min", "max"}
     assert 0 < row["min"] <= row["median"] <= row["max"]
+
+
+def test_a_failed_start_does_not_leak_an_already_started_writer(rooms, monkeypatch):
+    # The start loop used to run before try/finally, so a failure starting writer 1
+    # left writer 0 unsignalled and unjoined. Start is inside the cleanup boundary
+    # and only started threads are joined: the original exception survives and the
+    # already-started writer stops.
+    bench, root = rooms
+    real_write = store._write_record
+    real_start = threading.Thread.start
+    entered = threading.Event()
+    release = threading.Event()
+    writer0: threading.Thread | None = None
+    starts = 0
+
+    def wrapped_write(*args, **kwargs):
+        if args[1] == "bench-d000000" and not entered.is_set():
+            entered.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test never released the blocked writer")
+        return real_write(*args, **kwargs)
+
+    def wrapped_start(self, *args, **kwargs):
+        nonlocal starts, writer0
+        if starts >= 1:
+            # Writer 0 is already running; release so cleanup can join, then raise
+            # the original start failure.
+            entered.wait(timeout=5)
+            release.set()
+            raise RuntimeError("can't start new thread")
+        starts += 1
+        writer0 = self
+        return real_start(self, *args, **kwargs)
+
+    monkeypatch.setattr(store, "_write_record", wrapped_write)
+    monkeypatch.setattr(threading.Thread, "start", wrapped_start)
+    try:
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            bench.contended(root, limit=4, reps=3, writers=2, deep=2)
+        assert writer0 is not None
+        assert not writer0.is_alive()
+    finally:
+        release.set()
