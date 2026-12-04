@@ -155,6 +155,8 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
 
     threads = [threading.Thread(target=churn, args=(i,), daemon=True) for i in range(n)]
     started: list[threading.Thread] = []
+    during = 0
+    row: dict[str, float] | None = None
     try:
         # Start under the cleanup boundary and record only threads that actually
         # started. A later start() raising used to leave an earlier writer running
@@ -181,9 +183,22 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
                 raise RuntimeError("contended arm: a writer did not start")
         if error := failed():
             raise error from errors[0]
-        before = sum(done)
-        row = arm(root, limit, True, reps)
-        during = sum(done) - before
+        # A small store's walk can finish in the scheduling gap between a writer's
+        # first append (the startup gate above) and its next, which would refuse a
+        # healthy arm. Keep measuring until a write lands in the window, or a short
+        # bound expires: still fail-closed if nothing lands, and the row is from a
+        # window that had a write, not from the empty one. The bound stays below
+        # the stall test's injected delay so a writer that is alive but landing
+        # nothing still fails.
+        measure_by = time.monotonic() + 0.2
+        while True:
+            if error := failed():
+                raise error from errors[0]
+            before = sum(done)
+            row = arm(root, limit, True, reps)
+            during = sum(done) - before
+            if during or time.monotonic() >= measure_by:
+                break
     finally:
         stop.set()
         for t in started:
@@ -192,6 +207,7 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
         raise error from errors[0]
     if not during:
         raise RuntimeError("contended arm: no write landed while the walk was timed")
+    assert row is not None
     return row
 
 
