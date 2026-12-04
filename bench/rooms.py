@@ -130,23 +130,85 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
     wait.
     """
     stop = threading.Event()
+    n = min(writers, max(1, deep))
+    # A thread's exception never reaches the thread that joins it, so a writer that dies
+    # leaves the arm timing an idle store: the cold arm under the contended label, with
+    # numbers that look like either. Each writer records its failure and its own count.
+    errors: list[BaseException] = []
+    done = [0] * n
+    landed = [threading.Event() for _ in range(n)]
 
     def churn(k: int) -> None:
-        while not stop.is_set():
-            store._write_record(root, f"bench-d{k:06d}", "w", "churn")
+        try:
+            while not stop.is_set():
+                store._write_record(root, f"bench-d{k:06d}", "w", "churn")
+                done[k] += 1
+                landed[k].set()
+        except BaseException as error:
+            errors.append(error)
 
-    threads = [
-        threading.Thread(target=churn, args=(i,), daemon=True)
-        for i in range(min(writers, max(1, deep)))
-    ]
-    for t in threads:
-        t.start()
+    def failed() -> RuntimeError | None:
+        if errors:
+            # Wrapped, so not even a writer's SystemExit(0) can end the run looking green.
+            return RuntimeError("contended arm: a writer failed")
+        return None
+
+    threads = [threading.Thread(target=churn, args=(i,), daemon=True) for i in range(n)]
+    started: list[threading.Thread] = []
+    during = 0
+    row: dict[str, float] | None = None
     try:
-        return arm(root, limit, True, reps)
+        # Start under the cleanup boundary and record only threads that actually
+        # started. A later start() raising used to leave an earlier writer running
+        # because this loop sat outside the try/finally, and joining an unstarted
+        # thread would raise and mask the original exception.
+        for t in threads:
+            t.start()
+            started.append(t)
+        # Time nothing until every writer has landed a write. Otherwise a small store's arm
+        # can finish before the first append and report the cold case as contended.
+        # Bound the wait and look at peer errors each tick: a writer blocked on its
+        # first write must not hide a failure already recorded by another, and the
+        # caller must not wait forever for a first event that will never be set.
+        start_by = time.monotonic() + 5
+        for t, first in zip(started, landed, strict=True):
+            while not first.wait(0.01) and t.is_alive():
+                if error := failed():
+                    raise error from errors[0]
+                if time.monotonic() >= start_by:
+                    raise RuntimeError("contended arm: a writer did not start")
+            if error := failed():
+                raise error from errors[0]
+            if not first.is_set():
+                raise RuntimeError("contended arm: a writer did not start")
+        if error := failed():
+            raise error from errors[0]
+        # A small store's walk can finish in the scheduling gap between a writer's
+        # first append (the startup gate above) and its next, which would refuse a
+        # healthy arm. Keep measuring until a write lands in the window, or a short
+        # bound expires: still fail-closed if nothing lands, and the row is from a
+        # window that had a write, not from the empty one. The bound stays below
+        # the stall test's injected delay so a writer that is alive but landing
+        # nothing still fails.
+        measure_by = time.monotonic() + 0.2
+        while True:
+            if error := failed():
+                raise error from errors[0]
+            before = sum(done)
+            row = arm(root, limit, True, reps)
+            during = sum(done) - before
+            if during or time.monotonic() >= measure_by:
+                break
     finally:
         stop.set()
-        for t in threads:
+        for t in started:
             t.join(timeout=5)
+    if error := failed():
+        raise error from errors[0]
+    if not during:
+        raise RuntimeError("contended arm: no write landed while the walk was timed")
+    assert row is not None
+    return row
 
 
 @dataclasses.dataclass
