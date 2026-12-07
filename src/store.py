@@ -533,8 +533,9 @@ def _migrate(legacy: Path, sharded: Path) -> None:
     ever called on a path `_resolve` handed out, and `_resolve` hands out the legacy path only
     while the file is still there — so the lock a live writer holds is always the one beside
     the file it is writing. `_sweep_orphan_locks` already exists for precisely this shape (a
-    lock whose data file is gone) and reclaims it once it has been idle as long as any reaped
-    room.
+    lock whose data file is gone) and reclaims it as soon as the next pass finds nobody holds
+    it, which for a migration stray — guaranteed unheld the moment it is created — is the very
+    next one.
 
     The reaper is the one caller that can hold a legacy lock, because it locks what its walk
     found rather than what a resolver returned. It only ever unlinks, and it re-stats by path
@@ -632,6 +633,10 @@ def _prune(d: Path | str) -> bool:
     return empty
 
 
+# How many times `_locked` reopens a sidecar it found replaced under it before giving up.
+LOCK_REOPENS = 8
+
+
 @contextmanager
 def _locked(target: Path, shared: bool = False, nb: bool = False):
     """Exclusive lock held on a sidecar file, so compaction can replace the data
@@ -652,16 +657,35 @@ def _locked(target: Path, shared: bool = False, nb: bool = False):
     count from a walk or removing a directory a create is entering — takes the same file
     exclusively and waits them out. A read/write open is deliberate and safe: flock locks the
     open file description, not a byte range, so LOCK_SH on a writable fd is ordinary.
+
+    Re-validated after acquiring: `_sweep_orphan_locks` can unlink the sidecar between this
+    call's `open()` and its `flock()`, in which case the fd flocks fine — nothing else holds
+    *that* inode — while the path now names a different one, or none. A lock on an inode
+    nobody can find again protects nobody. Comparing the fd's inode against a fresh `stat()`
+    of the path catches exactly that gap, and reopening is what makes "holds the lock" mean
+    "holds the current file" rather than "held some file, once."
+
+    The reopen is bounded by LOCK_REOPENS. Each mismatch needs a sweep to have unlinked this
+    very path in between, and sweeps run one reap pass at a time, so a second one in a row
+    is already unlikely; a path that keeps being replaced is a bug elsewhere, and the caller
+    gets BlockingIOError — the same refusal `nb` already gives — rather than a spin.
     """
-    target.parent.mkdir(parents=True, exist_ok=True)
     lock = target.with_suffix(target.suffix + ".lock")
-    with open(lock, "a+b") as lf:
-        fcntl.flock(lf, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB * nb)
-        config._dbg(2, "flock", path=target.name)
-        try:
-            yield
-        finally:
-            fcntl.flock(lf, fcntl.LOCK_UN)
+    for _ in range(LOCK_REOPENS):
+        target.parent.mkdir(parents=True, exist_ok=True)  # per try: the sweep may rmdir it
+        with open(lock, "a+b") as lf:  # leaving the block closes a stale fd, and its flock
+            fcntl.flock(lf, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB * nb)
+            current = False  # a path naming nothing is a mismatch too
+            with suppress(FileNotFoundError):
+                current = os.path.samefile(lf.fileno(), lock)
+            if current:
+                config._dbg(2, "flock", path=target.name)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lf, fcntl.LOCK_UN)
+                return
+    raise BlockingIOError(f"{lock.name} kept being replaced while it was being locked")
 
 
 def _replace(path: Path, data: bytes, fsync: bool = False) -> None:
@@ -1617,11 +1641,9 @@ def _counted_at(root: Path, name: str) -> tuple[int, int] | None:
     across the whole walk — 29 s at production size, with every create in the service queued
     behind it. It costs one read now, and the span is released before the walk starts.
     """
-    try:
-        with _locked((root / name).with_suffix(".create")):
-            return _read_counts(root, name)
-    except OSError:
-        return None
+    with suppress(OSError), _locked((root / name).with_suffix(".create")):
+        return _read_counts(root, name)
+    return None
 
 
 def _settle_count(root: Path, name: str, before: tuple[int, int] | None, kept: list[int]) -> None:
@@ -1719,10 +1741,8 @@ def _split_seq_state(root: Path) -> None:
         pass
 
 
-def _sweep_orphan_locks(root: Path, now: float, touched: dict[str, set[str]]) -> None:
-    """Unlink sidecar locks whose data file is gone and that have been idle as long as any
-    reaped room. `now` is the caller's, so every reapability decision in one pass is made
-    against one instant rather than a clock that moves through it.
+def _sweep_orphan_locks(root: Path, touched: dict[str, set[str]]) -> None:
+    """Unlink sidecar locks whose data file is gone and that nobody currently holds.
 
     Records what it emptied into `touched`, beside what the reap loop deleted, because a
     swept lock is usually the last thing standing between a namespace or a bucket and being
@@ -1732,32 +1752,40 @@ def _sweep_orphan_locks(root: Path, now: float, touched: dict[str, set[str]]) ->
     Sidecar locks are deliberately *not* removed with their data file: unlinking one a writer
     holds splits the lock domain, and the next writer locks a fresh inode. Sweeping the
     orphans instead keeps directory entries bounded while never touching the lock of a room
-    anyone still writes to. Deliberately IDLE_SECONDS even for a room the stillborn rule took
-    at 24h — the lock outlives its data by design, and waiting the full week is what keeps a
-    writer recreating that room from having its lock unlinked underneath it. The drift is
-    bounded by the room cap: at most a week of churn in empty files.
+    anyone still writes to.
+
+    "Anyone still writes to" used to be approximated by the lock's own mtime, on the theory
+    that a room the reaper just took would keep its lock around for a further IDLE_SECONDS —
+    long enough for a writer recreating it to be safe. That grace never happened: `_locked`
+    never writes to the sidecar it opens, so a lock's mtime is its creation time and nothing
+    else, which makes it no newer than the data file it guards. By the time a room is idle
+    enough to reap, its lock already reads as idle too, so the old check swept it in the very
+    same pass — the exact moment a writer racing the reaper (issue #302) might be mid-`_locked`
+    on it. Testing the actual property — is this lock currently held — instead of a proxy for
+    it is both simpler and correct: a non-blocking flock either finds the sidecar free, in
+    which case it is safe to remove regardless of age, or finds a holder and leaves it alone
+    regardless of age.
     """
     for sub, suffix in (("rooms", ".jsonl.lock"), ("notes", ".txt.lock")):
         base = f"{root / sub}{os.sep}"
         for entry in _walk(root / sub, suffix):
-            try:
+            with suppress(OSError):  # a racing writer or a vanished file: next pass
                 # Slicing `.lock` off the name is `Path.with_suffix("")` without the Path,
                 # and os.access is `.exists()` without the stat_result it throws away: 26.0
                 # µs per lock as it was, 3.6 µs now, over 12,079 room locks. os.access asks
                 # about the real uid rather than the effective one — this image runs as one
                 # non-root uid so the two agree, and nothing here is setuid.
-                #
-                # Deliberately not the dir_fd form: os.stat(name, dir_fd=) measures 96.6 ms
-                # against os.stat(path)'s 94.6 ms over the same tree, so threading a
-                # directory fd out of the walk would buy a rounding error and cost an fd
-                # lifetime per namespace. The Path was the expense, not the syscall.
                 data = entry.path[: -len(".lock")]
-                if os.access(data, os.F_OK) or now - entry.stat().st_mtime <= IDLE_SECONDS:
+                if os.access(data, os.F_OK):
                     continue
-                os.unlink(entry.path)
-                touched[sub].add(_emptied(base, entry.path, sub == "notes"))
-            except OSError:
-                continue
+                # The writers' own primitive, non-blocking: BlockingIOError (a holder right
+                # now) is an OSError, skipped like any other race, whatever the lock's age.
+                with _locked(Path(data), nb=True):
+                    # Again under the lock: a writer that held it may have created the data
+                    # and released between the check above and the flock.
+                    if not os.access(data, os.F_OK):
+                        os.unlink(entry.path)
+                        touched[sub].add(_emptied(base, entry.path, sub == "notes"))
 
 
 def _drop_emptied_namespaces(
@@ -1848,18 +1876,16 @@ def _drop_emptied_namespaces(
                 settled = fresh or not (before or after or os.access(file, os.F_OK))
                 if settled and ns.path not in dirs:
                     continue
-                try:
-                    with _locked((root / NOTES_FILE).with_suffix(".create")):
-                        Path(file).unlink(missing_ok=True)
-                        if ns.path in dirs:
-                            # Buckets first: since sharding a namespace's notes sit a level
-                            # further down, so a drained namespace holds empty directories,
-                            # and rmdir refuses those exactly as it refuses notes. Without
-                            # this the namespace below never goes.
-                            _prune(ns.path)
-                            os.rmdir(ns.path)  # rmdir refuses a directory with entries
-                except OSError:
-                    continue  # a tree we may not write, or a create that got there first
+                # OSError: a tree we may not write, or a create that got there first
+                with suppress(OSError), _locked((root / NOTES_FILE).with_suffix(".create")):
+                    Path(file).unlink(missing_ok=True)
+                    if ns.path in dirs:
+                        # Buckets first: since sharding a namespace's notes sit a level
+                        # further down, so a drained namespace holds empty directories,
+                        # and rmdir refuses those exactly as it refuses notes. Without
+                        # this the namespace below never goes.
+                        _prune(ns.path)
+                        os.rmdir(ns.path)  # rmdir refuses a directory with entries
     except OSError:
         pass  # no notes yet, or nothing readable: no count to heal and no namespace to drop
 
@@ -1984,7 +2010,7 @@ def _reap_pass(root: Path, now: float) -> None:
                 continue  # racing writer or vanished file: next pass picks it up
     if any(reaped.values()):  # one lock for the whole pass, not one per deleted room
         _bump(root, **reaped)
-    _sweep_orphan_locks(root, now, touched)
+    _sweep_orphan_locks(root, touched)
     # Both counts after the deletions and after the orphan-lock sweep, so each figure
     # describes the disk as it now is. Each is one exclusive acquisition of its own span held
     # for a read and a replace; nothing that scales with the store happens inside either, which
@@ -2000,11 +2026,9 @@ def _reap_pass(root: Path, now: float) -> None:
     # every create in the store queues on; a bucket only ever needs removing if this pass
     # emptied it. After the sweep, so a bucket whose last orphan lock has just gone is reached.
     for d in touched["rooms"] - {str(root / "rooms")}:  # a flat legacy room's dirname IS that
-        try:
-            with _locked((root / USAGE_FILE).with_suffix(".create")):
-                os.rmdir(d)  # empty buckets only: rmdir refuses a directory with entries
-        except OSError:
-            continue  # best effort, like the rest of the tail: the next pass tries again
+        # OSError: best effort, like the rest of the tail: the next pass tries again
+        with suppress(OSError), _locked((root / USAGE_FILE).with_suffix(".create")):
+            os.rmdir(d)  # empty buckets only: rmdir refuses a directory with entries
 
 
 def snapshots(root: Path) -> list[dict]:
