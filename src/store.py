@@ -884,7 +884,16 @@ def _parse(line: bytes) -> dict | None:
         rec = orjson.loads(line)
     except (ValueError, UnicodeDecodeError):
         return None  # torn write at EOF, or hand-edited garbage
-    return rec if isinstance(rec, dict) and isinstance(rec.get("seq"), int) else None
+    # A record is the four fields every writer stamps (seq/ts/from/text; nonce and sig
+    # ride signed records only). A dict carrying a seq but missing the rest is not a
+    # record with defaults — as a head it poisons last_seq, renders as a message with
+    # no text, and pushes the next append past a seq nobody wrote. Garbage, like the
+    # torn line above.
+    if not isinstance(rec, dict) or not isinstance(rec.get("seq"), int):
+        return None
+    if not all(isinstance(rec.get(field), str) for field in ("ts", "from", "text")):
+        return None
+    return rec
 
 
 def read_messages(
