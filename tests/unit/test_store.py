@@ -760,6 +760,31 @@ def test_torn_final_line_costs_only_that_record(tmp_path):
     assert store.read_messages(tmp_path, "crash", limit=1)["messages"][0]["text"] == "after"
 
 
+def test_an_invalid_room_filename_does_not_abort_the_reap_or_the_write(tmp_path):
+    """The reaper walks every file on disk, including one whose stem no live room
+    could carry today. Preserving its seq floor called last_seq, whose name
+    validation raised StoreError past the pass's OSError guard — aborting the reap
+    and failing the unrelated, valid write that drove it with a "bad name" 400
+    about a room the caller never named. The invalid file has no sequence to
+    preserve; it is simply reaped like any idle room."""
+    import os
+    import time
+
+    import store
+
+    store.append(tmp_path, "lobby", "bot", "hi")
+    bad = tmp_path / "rooms" / "zz" / "BAD.jsonl"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_bytes(b'{"seq":1,"ts":"2026-01-01T00:00:00.000000Z","from":"bot","text":"old"}\n')
+    old = time.time() - store.IDLE_SECONDS - 60
+    os.utime(bad, (old, old))
+    (tmp_path / ".reaped").unlink(missing_ok=True)  # arm the reaper
+
+    rec = store.append(tmp_path, "lobby", "bot", "again")
+    assert rec["seq"] == 2
+    assert not bad.exists(), "the invalid-named idle room should be reaped, not wedge the pass"
+
+
 @pytest.mark.parametrize(
     ("kind", "reader", "empty"),
     (
