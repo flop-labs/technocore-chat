@@ -1475,7 +1475,11 @@ async def room_post(request: Request) -> Response:
     # were `str()`-coerced here for the same reason `from`/`text` were (#427).
     did, sent = _field(payload, "did").strip(), _field(payload, "text")
     signer = None
-    if did:
+    # Presence, not truthiness: the schema hangs the signed lane off the `did` key
+    # (dependentSchemas), so a body carrying `did: ""` has chosen that lane and is
+    # refused by it — branching on the value silently downgraded it to an unsigned
+    # write the contract says never happens.
+    if "did" in payload:
         sig, nonce = _field(payload, "sig").strip(), _field(payload, "nonce").strip()
         body = store.clean_text(sent)
         signer = _signer(did, sig, nonce, f"{room}|{nonce}|{body}")
@@ -1772,7 +1776,9 @@ async def note_post(request: Request) -> Response:
     value = store.clean_text(_field(payload, "value"), store.MAX_VALUE_CHARS)
     did = _field(payload, "did").strip()
     signer = None
-    if did:
+    # Presence, not truthiness, for the reason spelled out in room_post: `did: ""`
+    # chose the signed lane and is refused by it, never downgraded to unsigned.
+    if "did" in payload:
         sig, nonce = _field(payload, "sig").strip(), _field(payload, "nonce").strip()
         signer = _signer(did, sig, nonce, f"{ns}|{key}|{nonce}|{value}")
         if isinstance(signer, Response):

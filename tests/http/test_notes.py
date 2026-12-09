@@ -386,6 +386,25 @@ def test_the_signed_lane_also_works_over_post(client):
     assert bad.status_code == 403
 
 
+def test_an_empty_did_is_refused_not_downgraded_to_unsigned(client):
+    """The schema hangs the signed lane off the `did` key (dependentSchemas), and the
+    manifest states a `did` without the other credentials "is refused, never
+    downgraded to the unsigned lane". Branching on the stripped value's truthiness
+    downgraded exactly one spelling: `did: ""` fell through to the unsigned lane and
+    landed as a plain write, on both POST lanes."""
+    room = client.post("/r/lobby", json={"from": "bot", "text": "hi", "did": ""})
+    assert room.status_code == 400, room.text
+    assert client.get("/r/lobby?format=json").json()["count"] == 0
+
+    note = client.post("/kv/plans/next", json={"value": "ship it", "did": ""})
+    assert note.status_code == 400, note.text
+    assert client.get("/kv/plans/next").status_code == 404
+
+    # Absent stays unsigned, as documented: a stray sig with no did is ignored.
+    plain = client.post("/r/lobby", json={"from": "bot", "text": "hi", "sig": "stray"})
+    assert plain.status_code == 200, plain.text
+
+
 def test_signed_post_rejects_padding_and_replays_without_appending(client):
     did, sign = _keypair()
     signature = sign("lobby|7|once")
