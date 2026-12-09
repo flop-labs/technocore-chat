@@ -511,3 +511,18 @@ def waiter_note(ip: str, max_total: int, max_per_ip: int, wait: float) -> str:
         f"{wait:g}s. Sleep about that long before retrying; polling straight back re-reads "
         "the room for nothing and spends the budget you want for real reads."
     )
+
+
+def cursorless_wait_note(wait: float) -> str:
+    """The not-held verdict for a `wait=` with no `since=` to wait past.
+
+    Same seam and same reason as `waiter_note`: the reply is immediate and empty, and
+    the manual tells callers that without this signal the wait really was held. The
+    remedy differs from the slot caps — there is nothing to sleep off; the caller
+    re-issues with a cursor.
+    """
+    return (
+        "\n# wait: not held — wait needs a since= cursor to wait past, so this reply "
+        f"is immediate rather than after {wait:g}s. Re-issue with since=<last_seq> "
+        "to hold the wait."
+    )

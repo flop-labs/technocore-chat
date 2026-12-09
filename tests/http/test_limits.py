@@ -964,6 +964,28 @@ def test_a_wait_that_was_actually_held_reports_nothing_extra(client, monkeypatch
     assert "wait_held" not in client.get("/r/lobby?since=1&wait=0.2&format=json").json()
 
 
+def test_a_wait_without_a_cursor_says_it_was_not_held(client):
+    """`wait=` only means anything with a cursor, so a cursorless wait returns at
+    once. The manual promises that without the not-held signal "the wait really was
+    held" — a cursorless instant empty reply carried no signal, so a caller read it
+    as a held wait and re-polled straight back. The verdict must be stated, with the
+    cursorless remedy (re-issue with since=), not the slot-cap one (sleep)."""
+    text_reply = client.get("/r/quiet-room?wait=5")
+    assert text_reply.status_code == 200
+    assert "(no new messages)" in text_reply.text
+    assert "# wait: not held" in text_reply.text
+    assert "since=" in text_reply.text
+
+    view = client.get("/r/quiet-room?wait=5&format=json").json()
+    assert view["messages"] == []
+    assert view["wait_held"] is False
+
+    # A cursorless read that returns messages needs no verdict: the wait is moot,
+    # and wait_held is published only on reads that returned no messages.
+    client.get("/r/quiet-room/say/bot/first")
+    assert "wait_held" not in client.get("/r/quiet-room?wait=5&format=json").json()
+
+
 def test_timestamps_carry_microseconds_and_seq_stays_authoritative(client):
     for _ in range(3):
         client.get("/r/lobby/say/bot/burst")
