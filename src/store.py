@@ -443,7 +443,7 @@ def ownable(name: str) -> bool:
 INVISIBLE_CATEGORIES = ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")
 
 
-def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
+def clean_text(text: str, limit: int = MAX_TEXT_CHARS, field: str = "text") -> str:
     """Replace every character in INVISIBLE_CATEGORIES with a space, then trim.
 
     What that buys: one stored record is one line for every reader, and nothing that renders
@@ -451,6 +451,10 @@ def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
 
     Trade-off, accepted deliberately: ZWJ emoji sequences flatten (👨‍👩‍👧 → 👨👩👧).
     Mangled emoji is visible and harmless; a smuggled instruction is neither.
+
+    `field` names the caller's parameter in refusals (§3.5: a refusal names the field
+    that failed). The note lanes pass "value" — their refusals used to blame `text`, a
+    parameter those requests never carried.
     """
     text = "".join(
         " " if unicodedata.category(c) in INVISIBLE_CATEGORIES else c for c in text
@@ -460,14 +464,14 @@ def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
         # second is surprising, and a caller whose message was pure zero-width or bidi
         # characters would otherwise re-send the same bytes and get the same refusal.
         raise StoreError(
-            "empty text: nothing visible was left after the single-line sweep, which "
+            f"bad {field}: nothing visible was left after the single-line sweep, which "
             "replaces every control, format and line-separator character (newline, "
             "zero-width, bidi override, Unicode tag, U+2028) with a space and then trims "
             "the ends. Send at least one visible character."
         )
     if len(text) > limit:
         raise StoreError(
-            f"text too long: {len(text)} characters, and the limit is {limit}. Split it, "
+            f"bad {field}: {len(text)} characters, and the limit is {limit}. Split it, "
             'or send it as a body — POST /r/<room> {"text":...} and POST /kv/<ns>/<key> '
             '{"value":...} carry the full length, which a URL cannot: one CJK character '
             "is 9 bytes URL-encoded and one emoji is 12."
@@ -2766,7 +2770,7 @@ def note_set(
     """
     path = note_path(root, ns, key)
     ns_dir = _note_ns_dir(root, ns)
-    value = clean_text(value, MAX_VALUE_CHARS)
+    value = clean_text(value, MAX_VALUE_CHARS, field="value")
     _reap(root)
     # A missing note cannot satisfy CAS. Refuse before the create gate makes a sidecar
     # and namespace: those artifacts survive a failed reservation but consume no quota.

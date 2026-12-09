@@ -1114,7 +1114,7 @@ def test_no_key_does_not_issue_an_unusable_empty_text_challenge(mcp, monkeypatch
 
     assert reply.is_error is True
     message = text_of(reply)
-    assert "empty text" in message
+    assert "bad text" in message
     assert "nothing visible was left" in message
     assert "mb-inbox|" not in message
 
@@ -1127,7 +1127,7 @@ def test_configured_key_leaves_empty_text_refusal_to_the_service(mcp, monkeypatc
     reply = mcp.call("say_signed", {"room": "mb-inbox", "text": " \n\t "})
 
     assert reply.is_error is True
-    assert "empty text" in text_of(reply)
+    assert "bad text" in text_of(reply)
     assert mcp.sent, "configured-signing mode must reach the service"
 
 

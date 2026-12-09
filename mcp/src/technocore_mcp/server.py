@@ -608,7 +608,7 @@ async def say_signed(
         # empty swept body cannot pass the service's semantic check, so do not hand an
         # external signer a challenge that is guaranteed to fail when retried unchanged.
         raise ToolError(
-            "empty text: nothing visible was left after the single-line sweep. "
+            "bad text: nothing visible was left after the single-line sweep. "
             "Send at least one visible character."
         )
     did, sig, nonce = _resolve_signature(f"{room}|{minted}|{swept}", did, sig, nonce, minted)
