@@ -1970,7 +1970,15 @@ def _reap_pass(root: Path, now: float) -> None:
                             # reader, but a stateful one needs to know the conversation changed.
                             # (Rooms only: notes are not sequenced, so they carry no floor/gen.)
                             room = p.name[: -len(".jsonl")]
-                            _set_seq_entry(root, room, max(0, last_seq(root, room)))
+                            # A stem no live room could carry (left by an older
+                            # validator or created by hand) has no sequence to
+                            # preserve — the name can never be recreated — and
+                            # last_seq would refuse it by name. Letting that
+                            # StoreError escape aborted the whole pass and failed
+                            # the unrelated write that drove it; the file itself
+                            # is still reaped below.
+                            if NAME_RE.fullmatch(room):
+                                _set_seq_entry(root, room, max(0, last_seq(root, room)))
                         p.unlink(missing_ok=True)
                         held[0] -= 1
                         held[1] -= st.st_size
