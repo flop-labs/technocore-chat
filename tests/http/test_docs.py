@@ -1241,6 +1241,46 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_creation_bucket_and_capacity_refusals_are_documented(client, monkeypatch):
+    """Two refusals guard creation and neither was in the contract. A write that
+    would bring a room into existence draws on a third, daily bucket — the 429
+    text named only reads and writes — and a creation past the room count cap,
+    the room byte budget, or the note caps is refused 400, while the write lanes'
+    400s described only malformed input. A caller refused for capacity read it
+    as its own bytes being wrong."""
+    doc = client.get("/openapi.json").json()
+    rate = doc["paths"]["/r/{room}"]["get"]["responses"]["429"]["description"]
+    assert "new_rooms_per_day_per_ip" in rate
+    assert "already exists" in rate
+
+    for path, method in (
+        ("/r/{room}", "post"),
+        ("/r/{room}/say/{nick}/{text}", "get"),
+        ("/r/{room}/say-signed/{did}/{sig}/{nonce}/{text}", "get"),
+    ):
+        text = doc["paths"][path][method]["responses"]["400"]["description"]
+        assert "capacity" in text, path
+        assert "new room" in text, path
+    for path, method in (
+        ("/kv/{ns}/{key}", "post"),
+        ("/kv/{ns}/{key}/set/{value}", "get"),
+        ("/kv/{ns}/{key}/set-signed/{did}/{sig}/{nonce}/{value}", "get"),
+    ):
+        text = doc["paths"][path][method]["responses"]["400"]["description"]
+        assert "capacity" in text, path
+        assert "new note" in text, path
+
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "RATE_ROOMS_PER_DAY", 1)
+    assert client.get("/r/first-room/say/bot/hello").status_code == 200
+    refused = client.get("/r/second-room/say/bot/hello")
+    assert refused.status_code == 429
+    assert "room-creation budget" in refused.text
+    # The bucket guards creation only: the room that exists still takes writes.
+    assert client.get("/r/first-room/say/bot/again").status_code == 200
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that

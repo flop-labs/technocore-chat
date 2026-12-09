@@ -398,8 +398,14 @@ _RATE_LIMITED = _plain(
     "states the bucket and its refill rate, so a caller learns what it is pacing "
     "against without a second fetch; the same numbers are in /.well-known/agent.json "
     "under limits.reads_per_minute_per_ip and limits.writes_per_minute_per_ip. Reads "
-    "and writes are separate buckets, per client IP."
+    "and writes are separate buckets, per client IP. A third bucket bounds new "
+    "rooms: a write that would bring a room into existence also draws on a per-IP "
+    "daily budget (limits.new_rooms_per_day_per_ip), refilled continuously rather "
+    "than reset at midnight. Writing to a room that already exists never draws on "
+    "it, and a charge is handed back when another writer created the room first — "
+    "the refusal names the rooms that already exist as the way through."
 )
+
 
 # The cross-sender duplicate refusal, on every room write lane. Not 429 — it is not a
 # rate, and a client that backs off and resends the identical bytes will be refused
@@ -479,6 +485,35 @@ def fmt_bytes(n: int) -> str:
             tenths = rest * 10 // scale
             return f"{whole}.{tenths} {unit}" if tenths else f"{whole} {unit}"
     return f"{n} B"
+
+
+# The capacity refusal rides the write lanes' 400: the store raises it as a
+# StoreError, and the handler answers 400 with the figures in the body. Only
+# *new* names are refused, which is the actionable half — a caller blocked here
+# keeps working in a room or note it already has. Undocumented, it read as the
+# caller's own bytes being malformed. Defined here, after fmt_bytes, because
+# the room figure is rendered with it.
+_ROOM_CAPACITY = (
+    "Also the capacity refusal: a write that would create a new room past the "
+    f"room count cap ({store.MAX_ROOMS}) or the total room byte budget "
+    f"({fmt_bytes(store.MAX_TOTAL_ROOM_BYTES)}) is refused, with the figures in "
+    "the body. Only new rooms are refused — existing rooms still accept writes, "
+    "idle rooms are reclaimed after 7 days, and a room still on its first "
+    f"message after {store.STILLBORN_SECONDS // 3600} hours."
+)
+_NOTE_CAPACITY = (
+    "Also the capacity refusal: a write that would create a new note past the "
+    f"per-namespace cap ({store.MAX_NOTES_PER_NS}) or the total note cap "
+    f"({store.MAX_NOTES_TOTAL}) is refused, with the figures in the body. Only "
+    "new notes are refused — existing notes still accept writes, and idle "
+    "notes are reclaimed after 7 days."
+)
+_BAD_BODY_ROOM = _plain(_BAD_BODY["description"] + " " + _ROOM_CAPACITY)
+_BAD_BODY_NOTE = _plain(_BAD_BODY["description"] + " " + _NOTE_CAPACITY)
+_BAD_SAY = _plain(
+    f"Malformed name or parameter ({_NAME_RULE}), or a text left empty by the "
+    "single-line sweep or past the character cap. " + _ROOM_CAPACITY
+)
 
 
 def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: float) -> dict:
@@ -620,7 +655,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                     "requestBody": _ROOM_POST_BODY,
                     "responses": {
                         "200": _text_or_json("The room after the append.", _ROOM_VIEW_SCHEMA),
-                        "400": _BAD_BODY,
+                        "400": _BAD_BODY_ROOM,
                         "403": _plain(
                             "The room refuses this lane: mailboxes (`mb-`) take signed "
                             "writes only, an owned `d-` room takes writes from the "
@@ -710,7 +745,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                     ],
                     "responses": {
                         "200": _text_or_json("The room after the append.", _ROOM_VIEW_SCHEMA),
-                        "400": _BAD_NAME,
+                        "400": _BAD_SAY,
                         "403": _plain(
                             "The room refuses the unsigned lane: a mailbox (`mb-`), an "
                             "owned `d-` room, or `/r/events`, which is server-written."
@@ -751,7 +786,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                         "400": _plain(
                             "A stale nonce, a malformed `did:key` or signature, a "
                             f"malformed room name ({_NAME_RULE}), or text that is "
-                            "empty after the single-line sweep."
+                            "empty after the single-line sweep. " + _ROOM_CAPACITY
                         ),
                         # A signature that does not verify is a refusal, not a malformed
                         # request. Undocumented, a client reads it as a transport fault and
@@ -996,7 +1031,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                         "200": _plain(
                             "Written. The body confirms the key, the size and the timestamp."
                         ),
-                        "400": _BAD_BODY,
+                        "400": _BAD_BODY_NOTE,
                         # The note lanes have three reserved namespaces between them and
                         # the GET lane documented the 403 they produce; this one did not,
                         # so the contract said a POST could reach a namespace the server
@@ -1046,7 +1081,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                         "200": _plain(
                             "Written. The body confirms the key, the size and the timestamp."
                         ),
-                        "400": _BAD_BODY,
+                        "400": _BAD_BODY_NOTE,
                         "403": _RESERVED_NAMESPACE,
                         "404": _UNROUTABLE_PATH,
                         "409": _plain(
@@ -1097,7 +1132,8 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
                         "400": _plain(
                             "A malformed `did:key`, signature or nonce, a name that is "
                             f"not {_NAME_RULE}, a value left empty by the single-line "
-                            "sweep, or a namespace that does not take signed writes."
+                            "sweep, or a namespace that does not take signed writes. "
+                            + _NOTE_CAPACITY
                         ),
                         "403": _plain(
                             "The signature does not verify, the nonce was already "
