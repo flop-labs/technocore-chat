@@ -1047,6 +1047,13 @@ async def room_read(request: Request) -> Response:
     # newest messages, so there is nothing to wait *for*.
     wait = _seconds(q.get("wait"))
     unheld = ""
+    if wait and since is None and not view["messages"]:
+        # The caller asked to wait and got an instant empty reply. The manual promises
+        # that without the not-held signal "the wait really was held", so the
+        # cursorless case must say so too — silence here reads as a held wait and
+        # invites the instant re-poll the signal exists to prevent.
+        unheld = limit.cursorless_wait_note(wait)
+        view = {**view, "wait_held": False}
     if wait and since is not None and not view["messages"]:
         fresh, unheld = await _await_messages(request, room, tail, since, wait)
         # The JSON lane's half of the note below, since a program gets no footer and must
