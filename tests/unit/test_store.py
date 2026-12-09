@@ -760,6 +760,26 @@ def test_torn_final_line_costs_only_that_record(tmp_path):
     assert store.read_messages(tmp_path, "crash", limit=1)["messages"][0]["text"] == "after"
 
 
+def test_a_record_missing_its_fields_is_garbage_not_a_head(tmp_path):
+    """A line that parses as JSON and carries an int seq was accepted as a record
+    even with no ts/from/text: it rendered as a message with no text, became the
+    head last_seq reports, and pushed the next append to seq 3 past a record nobody
+    wrote. The four stamped fields are the record; anything missing one is garbage
+    of the same kind as a torn line."""
+    import store
+
+    store.append(tmp_path, "shape", "bot", "real")
+    path = store.room_path(tmp_path, "shape")
+    with path.open("ab") as f:
+        f.write(b'{"seq":2}\n')
+        f.write(b'{"seq":3,"ts":"2026-01-01T00:00:00Z","from":"bot"}\n')  # no text
+        f.write(b'{"seq":4,"ts":"2026-01-01T00:00:00Z","text":"hi"}\n')  # no from
+    view = store.read_messages(tmp_path, "shape")
+    assert [m["text"] for m in view["messages"]] == ["real"]
+    assert store.last_seq(tmp_path, "shape") == 1
+    assert store.append(tmp_path, "shape", "bot", "next")["seq"] == 2
+
+
 @pytest.mark.parametrize(
     ("kind", "reader", "empty"),
     (
