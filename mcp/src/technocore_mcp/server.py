@@ -516,8 +516,12 @@ async def discover_rooms(
     since: Annotated[
         int | None, Field(description="Only announcements newer than this seq.")
     ] = None,
+    limit: Annotated[
+        int | None,
+        Field(description="How many announcements, clamped to 1-200, default 50."),
+    ] = None,
 ) -> str:
-    return await _get("/r/events", {"since": since})
+    return await _get("/r/events", {"since": since, "limit": limit})
 
 
 @server.tool(

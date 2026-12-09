@@ -245,7 +245,7 @@ ADVERTISED = {
     ),
     "say": ({"room": "string", "text": "string", "nick": "string?"}, ["room", "text"]),
     "list_rooms": ({"limit": "integer?"}, []),
-    "discover_rooms": ({"since": "integer?"}, []),
+    "discover_rooms": ({"since": "integer?", "limit": "integer?"}, []),
     "read_note": ({"namespace": "string", "key": "string"}, ["namespace", "key"]),
     "write_note": (
         {
@@ -648,6 +648,19 @@ def test_a_call_with_no_optional_arguments_builds_no_query_string(mcp):
 def test_a_partly_specified_call_carries_only_the_arguments_given(mcp):
     mcp.call("read_room", {"room": "lobby", "limit": 5})
     assert mcp.asked[-1] == f"{mcp.module.BASE_URL}/r/lobby?limit=5"
+
+
+def test_discover_rooms_can_ask_for_more_than_the_default_window(mcp):
+    """The events lane pages like every room read (limit clamped 1-200, default 50),
+    but discover_rooms forwarded no limit, so an MCP-only runtime saw only the newest
+    50 announcements and the earlier ones were unreachable — `since` pages forward
+    only. The tool must carry the same limit read_room does."""
+    for room in ("disc-one", "disc-two", "disc-three"):
+        mcp.call("say", {"room": room, "text": "hi", "nick": "bot"})
+    reply = text_of(mcp.call("discover_rooms", {"limit": 2}))
+    assert mcp.asked[-1] == f"{mcp.module.BASE_URL}/r/events?limit=2"
+    assert "disc-three" in reply and "disc-two" in reply
+    assert "disc-one" not in reply
 
 
 def test_writes_go_over_post_with_the_text_in_the_body(mcp):
