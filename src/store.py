@@ -682,10 +682,11 @@ def _replace(path: Path, data: bytes, fsync: bool = False) -> None:
     in the store, on the read path the count file exists to keep cheap.
 
     Every non-append write in the core comes through here — counters, both note counts, the
-    usage gauge, the snapshot ring, a note's own value, and a compacted room. Only the last
-    needs `fsync`: a room that loses its compaction has lost its whole retained ring, which
-    is why CHAT_FSYNC trades away an append's fsync and never that one. Everything else is
-    a figure the next reap rewrites anyway.
+    usage gauge, the snapshot ring, a note's own value, and a compacted room. Two of them
+    need `fsync`: a room that loses its compaction has lost its whole retained ring, which
+    is why CHAT_FSYNC trades away an append's fsync and never that one; and a note's value,
+    which is user data in the durable half of the store. Everything else is a figure the
+    next reap rewrites anyway.
 
     mkstemp opens 0600; the writes this replaces went through `write_text` and `open("wb")`
     and landed 0644 under the default umask, so the mode is restored explicitly rather than
@@ -2795,7 +2796,10 @@ def note_set(
             if expect is not None and current != expect:
                 config._dbg(2, "cas_conflict", ns=ns, key=key, found="changed")
                 raise StoreConflictError(f"note {ns}/{key} changed since you read it", current)
-        _replace(path, value.encode("utf-8"))
+        # A note's value is user data in the durable half of the store, not a figure
+        # the next reap rewrites: under the fsync knob its 200 must mean flushed,
+        # the same promise the seq state already keeps through this helper.
+        _replace(path, value.encode("utf-8"), fsync=config.FSYNC)
     # After the write is on disk, like append's bump: the counter invalidates the
     # note-derived caches, and being on disk every worker sees it.
     #

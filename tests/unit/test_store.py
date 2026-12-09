@@ -760,6 +760,34 @@ def test_torn_final_line_costs_only_that_record(tmp_path):
     assert store.read_messages(tmp_path, "crash", limit=1)["messages"][0]["text"] == "after"
 
 
+def test_a_note_write_fsyncs_before_its_ack_under_the_fsync_knob(tmp_path, monkeypatch):
+    """Notes are the durable half of the store, and the manual publishes the knob as
+    "whether a write is fsynced before its 200". The seq-state bookkeeping already
+    kept that promise through _replace; a note's own value — the user data — did
+    not: note_set acknowledged writes with no fsync at all under CHAT_FSYNC=1."""
+    import os
+
+    import config
+    import store
+
+    calls = []
+    real = os.fsync
+
+    def counted(fd):
+        calls.append(fd)
+        real(fd)
+
+    monkeypatch.setattr(store.os, "fsync", counted)
+    with config.override(FSYNC=True):
+        store.note_set(tmp_path, "ns", "k", "durable value")
+    assert calls, "note_set acknowledged a write without any fsync under CHAT_FSYNC=1"
+
+    calls.clear()
+    with config.override(FSYNC=False):
+        store.note_set(tmp_path, "ns", "k", "second value")
+    assert not calls, "CHAT_FSYNC=0 trades the fsync away; the knob must still govern"
+
+
 @pytest.mark.parametrize(
     ("kind", "reader", "empty"),
     (
