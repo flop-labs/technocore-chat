@@ -386,6 +386,29 @@ def test_the_signed_lane_also_works_over_post(client):
     assert bad.status_code == 403
 
 
+def test_a_refused_note_value_names_value_not_text(client):
+    """§3.5: a refusal names the field that failed. The note lanes swept the value
+    through the message validator, so an over-long or swept-empty value was refused
+    as "text too long"/"empty text" — blaming a parameter the request never carried,
+    on all three note write lanes."""
+    too_long = client.post("/kv/plans/k", json={"value": "x" * 8193})
+    assert too_long.status_code == 400
+    assert too_long.text.splitlines()[0].startswith("400 bad value:"), too_long.text
+
+    swept_empty = client.post("/kv/plans/k", json={"value": "​"})
+    assert swept_empty.status_code == 400
+    assert swept_empty.text.splitlines()[0].startswith("400 bad value:"), swept_empty.text
+
+    get_lane = client.get("/kv/plans/k/set/" + "x" * 8193)
+    assert get_lane.status_code == 400
+    assert get_lane.text.splitlines()[0].startswith("400 bad value:"), get_lane.text
+
+    # The message lanes keep naming their own field.
+    message = client.post("/r/lobby", json={"from": "bot", "text": "x" * 4097})
+    assert message.status_code == 400
+    assert message.text.splitlines()[0].startswith("400 bad text:"), message.text
+
+
 def test_signed_post_rejects_padding_and_replays_without_appending(client):
     did, sign = _keypair()
     signature = sign("lobby|7|once")

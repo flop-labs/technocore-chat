@@ -114,7 +114,7 @@ def test_clean_text_over_limit_raises_store_error(limit: int, extra: int, filler
     try:
         out = store.clean_text(text, limit=limit)
     except store.StoreError as exc:
-        assert str(exc).startswith("text too long")
+        assert str(exc).startswith("bad text:")
         return
     raise AssertionError(f"over-limit text accepted: {len(out)} chars, no StoreError")
 
