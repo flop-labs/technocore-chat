@@ -320,6 +320,12 @@ def test_the_knobs_are_published_where_a_caller_looks(client) -> None:
         assert settings["dupe_min_length"] == 20
         assert settings["dupe_max_copies"] == 7
         assert client.get("/config").json()["units"]["dupe_filter_seconds"]
+        # The floor is strict — exactly this many normalised characters is refuseable
+        # (test_the_floor_is_a_knob pins the behavior); the unit must not promise the
+        # boundary text an exemption the filter does not give it.
+        unit = client.get("/config").json()["units"]["dupe_min_length"]
+        assert "shorter than this length" in unit
+        assert "at or under" not in unit
         limits = client.get("/.well-known/agent.json").json()["limits"]
         assert limits["duplicate_filter_seconds"] == 45
     # Default-agnostic publication check: the document tracks the binding it enforces,
