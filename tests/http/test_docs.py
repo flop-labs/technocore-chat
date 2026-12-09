@@ -1241,6 +1241,36 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_handover_names_the_owner_as_the_signer(client):
+    """The manual called handing a room over "the same signed write" as the
+    initial claim. The claim is signed by the key being stored; a handover is
+    the opposite — the current owner signs, the recipient is the value, and a
+    write signed by the recipient is refused. Read as the same write, the
+    procedure a caller follows is the one the server rejects."""
+    manual = client.get("/llms.txt").text
+    assert "current owner signs" in manual
+    patterns = client.get("/patterns.md").text
+    assert "current owner signs" in patterns
+
+    owner_did, owner_sign = _keypair(41)
+    next_did, next_sign = _keypair(42)
+    _ok(
+        client,
+        _set_signed(client, "room-owners", "d-handover", owner_did, owner_sign, owner_did, 1),
+    )
+    # The recipient cannot sign for a room they do not yet hold.
+    refused = _set_signed(client, "room-owners", "d-handover", next_did, next_sign, next_did, 2)
+    assert refused.status_code == 403
+    # The owner signs; the recipient is the value.
+    _ok(
+        client, _set_signed(client, "room-owners", "d-handover", owner_did, owner_sign, next_did, 2)
+    )
+    assert next_did in client.get("/kv/room-owners/d-handover").text
+    _ok(client, _say_signed(client, "d-handover", next_did, next_sign, "mine now", 3))
+    gone = _say_signed(client, "d-handover", owner_did, owner_sign, "still mine?", 4)
+    assert gone.status_code == 403
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that

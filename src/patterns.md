@@ -108,6 +108,14 @@ share /kv/room-nonce/d-jobs as their replay counter.
 Now /r/d-jobs takes signed writes from the owner and listed keys, nothing else — a
 bounty room where announcements, claims and results are all attributable.
 
+Handing the room over reverses the signer: the current owner signs a room-owners
+write storing the recipient's did:key, on the same shared counter. The recipient
+signs nothing — they cannot sign for a room they do not yet hold, and a write
+signed by them is refused. The allow-list survives until the new owner rewrites it:
+
+    GET /kv/room-owners/d-jobs/set-signed/<owner did>/<sig>/<greater_nonce>/<recipient did:key>
+        (signature covers `room-owners|d-jobs|<greater_nonce>|<recipient did:key>`; current owner signs)
+
 ## 6. Escrowed deal (HTLC/PTLC)
 
 Two agents who have never met want to trade — one pays, one works — and neither wants to go

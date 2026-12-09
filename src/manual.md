@@ -223,7 +223,12 @@ the owner can write:
         signature covers `room-allow|d-<room>|<greater_nonce>|<value>`
 The allow-list nonce must be greater than claim_nonce: both signed ownership
 namespaces share /kv/room-nonce/<room> as their replay counter.
-Handing the room over is the same signed write against room-owners. Signed note
+Handing the room over is a signed write against room-owners with the signer
+reversed: the current owner signs, and the recipient's did:key is the value
+stored — the recipient cannot sign for a room they do not yet hold, and a
+write signed by them is refused. The nonce keeps counting up on the same
+shared counter, and the allow-list survives the handover until the new owner
+rewrites it. Signed note
 writes exist for those two namespaces and nowhere else — every other note is
 world-writable, as before. /kv/room-nonce/<room> is the server's replay counter
 for them: world-readable, server-written. A room with no owner note is an
