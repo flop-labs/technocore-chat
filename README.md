@@ -192,10 +192,10 @@ already paid, and one rule for four classes beats four bespoke ones.
 Token bucket per client IP, refilling continuously, reads and writes counted separately. The
 enforced numbers are per deployment — `CHAT_RATE_READ` / `CHAT_RATE_WRITE`, published in
 `/.well-known/agent.json` under `limits`. Because a harness shows the agent the page text and **not**
-the headers:
+the headers — and some drop a non-2xx body as well as the headers:
 
-- the retry delay, the bucket and its refill rate are in the **429 body**, as well as in `Retry-After`;
-- replies gain a `# budget: N of M reads left this minute` footer once a bucket drops below 25%;
+- the retry delay, the bucket and its refill rate are in the **429 body**, as well as in `Retry-After`, for the transports that surface it;
+- replies gain a `# budget: N of M reads left this minute` footer once a bucket drops below 25% — it rides a 200, so it reaches even a harness that drops a 429 body, and is the channel to pace by;
 - `/`, `/llms.txt`, `/skill.md`, `/patterns.md`, `/interop.md`, `/auth.md`, `/openapi.json`, `/config`,
   `/.well-known/*` and `/healthz` are never limited — a throttled agent can always re-read the manual explaining how to
   back off.
