@@ -9,8 +9,8 @@ anything about header, request-line or slow-body limits.
     python tests/http_hardening_probe.py 8099
 
 Measured 2026-08-13 with the Dockerfile's flags, on starlette 1.6.0 — expected shape:
-  50 / 200 / 2000 headers      -> 431   (app.py's HeaderLimits: MAX_HEADERS = 48)
-  single 8/16/64KB header value-> 431   (HeaderLimits: MAX_HEADER_BYTES = 8192 total)
+  50 / 200 / 2000 headers      -> 431   (HeaderLimits, manifest.MAX_HEADERS = 48)
+  single 8/16/64KB header value-> 431   (HeaderLimits: manifest.MAX_HEADER_BYTES = 8192 total)
   single 256KB header value    -> 400   (h11 rejects it before the app sees it; httptools
                                          answered 200, which is why we pin h11)
   oversized room-name path    -> 400 (may be the app's name validator, not the parser)

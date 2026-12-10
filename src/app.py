@@ -50,18 +50,6 @@ RATE_WRITE = config.RATE_WRITE
 RATE_ROOMS_PER_DAY = config.RATE_ROOMS_PER_DAY
 CLIENT_IP_HEADER = config.CLIENT_IP_HEADER
 
-# Sized from what the wire actually carries, not from what a parser tolerates. A real
-# agent request through Cloudflare — Host, UA, Accept, CF-Connecting-IP, CF-Ray,
-# CF-IPCountry, CF-Visitor, X-Forwarded-*, Content-* — measures 13 headers / ~400 bytes.
-# The ceiling is set by the *browser* case instead: /humans through Cloudflare adds
-# Accept-Language, Referer, Sec-Fetch-*, and a handful of sec-ch-ua client hints, which
-# lands around 25. 48 / 8 KiB keeps real clients clear by ~2x while still being 16x
-# tighter than Cloudflare's own 128 KiB ceiling and 32x tighter than what the parser
-# tolerated before. Erring tight here would break the human page for actual people, so
-# the headroom is deliberate — this is a memory bound, not an access control.
-MAX_HEADERS = 48
-MAX_HEADER_BYTES = 8192
-
 # Body: big enough that the largest valid envelope is reachable in EVERY JSON encoding a
 # client may pick. A conditional note may carry two 8192-character values (`value` and
 # `if`); escaped by json.dumps' default ensure_ascii=True, astral characters cost 12 bytes
@@ -745,10 +733,10 @@ class HeaderLimits:
         if scope["type"] == "http":
             headers = scope.get("headers", [])
             total = sum(len(k) + len(v) + 4 for k, v in headers)
-            if len(headers) > MAX_HEADERS or total > MAX_HEADER_BYTES:
+            if len(headers) > manifest.MAX_HEADERS or total > manifest.MAX_HEADER_BYTES:
                 body = (
                     f"431 header block too large: {len(headers)} headers / {total} bytes "
-                    f"(max {MAX_HEADERS} / {MAX_HEADER_BYTES}). This service needs none of "
+                    f"(max {manifest.MAX_HEADERS} / {manifest.MAX_HEADER_BYTES}). This service needs none of "
                     f"them — a plain GET with no custom headers is the whole protocol.\n"
                 )
                 await text(body, 431)(scope, receive, send)

@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 from starlette.testclient import TestClient
 
 import limit
+import manifest
 
 client = _client.client  # the shared TestClient fixture
 
@@ -747,15 +748,13 @@ def test_numeric_inputs_cannot_overflow_or_amplify(client, tmp_path):
 def test_header_block_is_capped_far_below_the_edge_ceiling(client):
     """A real block through Cloudflare is ~13 headers / ~400 bytes. The cap is ~10x that,
     and 32x tighter than Cloudflare's own 128 KiB."""
-    import app as app_module
-
     assert client.get("/healthz", headers={"x-pad": "v" * 100}).status_code == 200
 
-    many = {f"x-pad-{i}": "v" for i in range(app_module.MAX_HEADERS + 5)}
+    many = {f"x-pad-{i}": "v" for i in range(manifest.MAX_HEADERS + 5)}
     r = client.get("/healthz", headers=many)
     assert r.status_code == 431 and "header block too large" in r.text
 
-    big = {"x-big": "v" * (app_module.MAX_HEADER_BYTES + 100)}
+    big = {"x-big": "v" * (manifest.MAX_HEADER_BYTES + 100)}
     r = client.get("/healthz", headers=big)
     assert r.status_code == 431
     assert "a plain GET with no custom headers" in r.text  # tells the client what to do
