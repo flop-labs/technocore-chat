@@ -1636,7 +1636,11 @@ def _note_write_gate(ns: str, key: str, value: str, signer: str | None) -> Respo
             )
         # "Claiming a room people are already talking in would lock them out" was documented
         # for the un-ownable rooms and never enforced for d- ones. Ownership is from birth.
-        if current is None and store.last_seq(config.ROOT, key) > 0:
+        # `last_seq` alone is not the test: a reaped room keeps its previous generation's
+        # high-water mark as a floor so old cursors keep working (#139 dir #2), and that
+        # floor is not a message — a reaped room reads empty and can be claimed again
+        # (#579, #1060). The file has to exist too.
+        if current is None and _room_exists(key) and store.last_seq(config.ROOT, key) > 0:
             return text(
                 f"403 /r/{key} already has messages, so it can no longer be claimed — "
                 "a room is ownable from birth or not at all, or claiming becomes a way to "
