@@ -334,7 +334,7 @@ def test_the_room_budget_is_published_where_agents_look(client):
 def test_agent_surfaces_are_never_html(client):
     # Cache-Control is deliberately not asserted here: it is per path and it is covered
     # path by path in the four edge-cache tests at the end of this file. This one is about
-    # the HTML exception not spreading (docs/design.md §8), and mixing the two is what
+    # the HTML exception not spreading (docs/design.md §4.1), and mixing the two is what
     # turned a widened cache rule into an edit to a test named for XSS.
     client.get("/r/lobby/say/bot/hi")
     for path in ("/", "/llms.txt", "/robots.txt", "/r/lobby", "/rooms", "/healthz"):
