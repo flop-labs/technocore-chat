@@ -34,8 +34,8 @@ makes the Python half ~5x cheaper while making the syscall only ~3x cheaper, so 
 the ratio the change is argued from. Measured both ways, same image, same 10,000 files:
 
                                   prod container   M4 Mac
-    Path(e.path).stat()             12.14 us       2.81 us
-    e.stat()                         4.81 us       1.59 us
+    Path(e.path).stat()             24.28 us       5.62 us
+    e.stat()                         9.62 us       3.18 us
     Path.stat() vs DirEntry.stat()   2.52x         1.77x
     sweep, as written               25.75 us       5.62 us
     sweep, os.access                 4.45 us       1.93 us
@@ -202,15 +202,22 @@ def sweep_os_access(root: str) -> int:
 def main() -> None:
     with tempfile.TemporaryDirectory() as root:
         build(root)
-        print(f"{FILES} data files + {FILES} lock sidecars in {root}")
+        # build() orphans half the locks, so the tree holds FILES locks but only
+        # FILES // 2 data files. The walk arms visit the data files; the sweep arms
+        # visit the locks. Divide each group by what it actually visited — the walk
+        # used to divide by FILES, so its us/file was half the true per-file cost
+        # and the banner claimed twice the data files on disk (#1040).
+        with os.scandir(root) as entries:
+            data_files = sum(1 for e in entries if e.name.endswith(".jsonl"))
+        print(f"{data_files} data files + {FILES} lock sidecars in {root}")
         print(f"median of {BATCHES} full passes, first pass discarded\n")
 
-        floor = per_file_us(readdir_only, root)
+        floor = per_file_us(readdir_only, root, n=data_files)
         walk = {
-            "Path(e.path).stat()": per_file_us(path_stat, root),
-            "e.stat()": per_file_us(direntry_stat, root),
-            "os.stat(e.path)": per_file_us(os_stat_path, root),
-            "os.stat(e.name, dir_fd=)": per_file_us(os_stat_dir_fd, root),
+            "Path(e.path).stat()": per_file_us(path_stat, root, n=data_files),
+            "e.stat()": per_file_us(direntry_stat, root, n=data_files),
+            "os.stat(e.path)": per_file_us(os_stat_path, root, n=data_files),
+            "os.stat(e.name, dir_fd=)": per_file_us(os_stat_dir_fd, root, n=data_files),
         }
         base = walk["Path(e.path).stat()"]
         print("the walk — one mtime per data file")
@@ -218,6 +225,7 @@ def main() -> None:
         for label, us in walk.items():
             print(f"  {label:<26} {us:7.2f} us/file  {base / us:5.2f}x")
 
+        # Default n=FILES here: the sweep visits every lock, all FILES of them.
         sweep = {
             'Path.with_suffix("").exists()': per_file_us(sweep_as_written, root),
             "os.stat(sliced path)": per_file_us(sweep_os_stat, root),
