@@ -170,3 +170,58 @@ def test_both_signed_lanes_store_the_signature(client) -> None:
 
     rec = client.get("/r/sigroom2?format=json").json()["messages"][-1]
     didkey.verify(did, rec["sig"], f"sigroom2|{rec['nonce']}|{rec['text']}")
+
+
+def _sign_module():
+    """scripts/sign.py, loaded by path the way test_humans_identity.py loads it.
+
+    A PEP 723 standalone with no package around it, so neither type checking nor a
+    bare pytest run has scripts/ on the module search path.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sign", ROOT / "scripts" / "sign.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_cli_sweep_matches_the_services_own_for_hostile_input() -> None:
+    """The CLI signs the text *after* the sweep, exactly like the MCP wrapper does —
+    and the wrapper has a parity test holding its sweep in lockstep with
+    store.clean_text, while this script has none. A drift here is a 403 on a message
+    the script just told the caller was fine, caught only by a real signed write.
+
+    The refusals differ by design (SystemExit here, StoreError there), so only the
+    transformed text is compared where both accept, and the invisible-only case is
+    asserted as a refusal on each side separately.
+    """
+    import pytest
+
+    import store
+
+    sign = _sign_module()
+    for text in (
+        "plain text",
+        "  padded  ",
+        "new\nline\r\nand\ttab",
+        "zero\u200bwidth and bidi \u202eoverride",
+        "tag characters \U000e0041\U000e0042 smuggled",
+        "emoji family 👨\u200d👩\u200d👧 flattens",
+        "line\u2028separator\u2029paragraph",
+        "unicode текст 中文 🎉 survives",
+        # U+2800 BRAILLE PATTERN BLANK: category So, a blank cell — in no swept
+        # category and not Default-Ignorable. Both sides leave it today; the pin
+        # is what makes a one-sided change to either a red test instead of a 403.
+        "braille\u2800blank between words",
+    ):
+        assert sign.swept(text, store.MAX_TEXT_CHARS) == store.clean_text(text), repr(text)
+
+    # Invisible-only: refused on each side, in its own words. A zero-width space is
+    # used here because both sides sweep it today; U+2800 above is left by both, and
+    # the loop is what pins that agreement.
+    with pytest.raises(SystemExit):
+        sign.swept("\u200b", store.MAX_TEXT_CHARS)
+    with pytest.raises(store.StoreError):
+        store.clean_text("\u200b")
