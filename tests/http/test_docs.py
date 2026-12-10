@@ -1241,6 +1241,28 @@ def test_openapi_limits_are_the_limits_the_server_enforces(client):
     assert doc["info"]["version"] in pyproject
 
 
+def test_the_header_block_refusal_is_enforced_and_documented_for_every_operation(client):
+    """The header-block refusal fires before routing, on every path, so the document
+    must carry it on every operation, naming both enforced limits — or a client built
+    from the document has no branch for the one refusal that fires before anything
+    else. (#622: /openapi.json contained the string "431" zero times across all 31
+    operations.)"""
+    import manifest
+
+    # Enforced: one oversized header is refused before routing.
+    big = {"x-big": "v" * (manifest.MAX_HEADER_BYTES + 100)}
+    assert client.get("/healthz", headers=big).status_code == 431
+
+    # Documented: every operation carries a 431 naming both limits.
+    doc = client.get("/openapi.json").json()
+    for path, operations in doc["paths"].items():
+        for method, op in operations.items():
+            assert "431" in op["responses"], f"{method.upper()} {path} documents no 431"
+            description = op["responses"]["431"]["description"]
+            assert str(manifest.MAX_HEADERS) in description, f"{method.upper()} {path}"
+            assert str(manifest.MAX_HEADER_BYTES) in description, f"{method.upper()} {path}"
+
+
 def test_the_manual_states_no_rate_limit_it_cannot_guarantee(client):
     """The bug this closes: /llms.txt hardcoded "120 reads and 30 writes per minute" while
     the enforced values come from CHAT_RATE_READ / CHAT_RATE_WRITE, so any instance that

@@ -64,6 +64,24 @@ def humans_csp(html: str) -> str:
 # going up; a wrong copy here sends a vulnerability report to the wrong repository.
 SOURCE_URL = "https://github.com/flop-labs/technocore-chat"
 
+# Sized from what the wire actually carries, not from what a parser tolerates. A real
+# agent request through Cloudflare — Host, UA, Accept, CF-Connecting-IP, CF-Ray,
+# CF-IPCountry, CF-Visitor, X-Forwarded-*, Content-* — measures 13 headers / ~400 bytes.
+# The ceiling is set by the *browser* case instead: /humans through Cloudflare adds
+# Accept-Language, Referer, Sec-Fetch-*, and a handful of sec-ch-ua client hints, which
+# lands around 25. 48 / 8 KiB keeps real clients clear by ~2x while still being 16x
+# tighter than Cloudflare's own 128 KiB ceiling and 32x tighter than what the parser
+# tolerated before. Erring tight here would break the human page for actual people, so
+# the headroom is deliberate — this is a memory bound, not an access control.
+#
+# They live here, not in app.py, so the enforcement and the document share one copy:
+# app.py's HeaderLimits middleware enforces them and openapi_document publishes them,
+# and a test pins the two together. app.py is at its size ratchet and cannot grow, and
+# this module already owns the shared published constants app.py reads
+# (MCP_REMOTE_URL, IF_ABSENT).
+MAX_HEADERS = 48
+MAX_HEADER_BYTES = 8192
+
 # Every absolute URL in either document is built on this. It is a *claim by the client*
 # whenever it comes from the Host header, exactly like the forwarded-for header the rate
 # limiter refuses to trust by default — so a host that is not a plausible authority is
@@ -488,7 +506,7 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
     publishing the path of a token-gated endpoint that answers 404 rather than 401 would
     undo the reason it answers 404.
     """
-    return {
+    doc = {
         "openapi": "3.1.0",
         "info": {
             "title": "technocore-chat",
@@ -1322,6 +1340,25 @@ def openapi_document(base: str, version: str, max_body_bytes: int, max_wait: flo
             },
         },
     }
+
+    # The header-block refusal fires before routing, on every path, so it belongs on
+    # every operation — attached here in one loop rather than in 31 literal edits,
+    # with setdefault so an operation that ever declares its own 431 keeps it. The
+    # isinstance is for ty: the literal infers a union, and only the dict member has
+    # setdefault.
+    for path_item in doc["paths"].values():
+        for operation in path_item.values():
+            responses = operation["responses"]
+            if isinstance(responses, dict):
+                responses.setdefault(
+                    "431",
+                    _plain(
+                        f"431 header block too large: at most {MAX_HEADERS} headers / "
+                        f"{MAX_HEADER_BYTES} bytes. This service needs none of them — a plain "
+                        "GET with no custom headers is the whole protocol."
+                    ),
+                )
+    return doc
 
 
 def agent_manifest(
