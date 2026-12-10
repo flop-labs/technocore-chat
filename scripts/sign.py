@@ -103,8 +103,9 @@ MULTICODEC_ED25519 = b"\xed\x01"  # varint ed25519-pub, the two bytes every z6Mk
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 # The sweep, mirrored from src/store.py clean_text: these are the categories it
-# replaces with a space. Kept in step with the server, not imported from it —
-# this script must run with only 'cryptography' beside it.
+# replaces with a space, plus the Braille blank U+2800 (category So — a blank cell
+# that renders as nothing, in no swept category). Kept in step with the server, not
+# imported from it — this script must run with only 'cryptography' beside it.
 INVISIBLE_CATEGORIES = ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")
 
 MAX_TEXT_CHARS = 4096  # messages
@@ -143,7 +144,7 @@ def swept(text: str, limit: int) -> str:
     over the cap), so a caller learns it here rather than from a 4xx.
     """
     cleaned = "".join(
-        " " if unicodedata.category(c) in INVISIBLE_CATEGORIES else c for c in text
+        " " if unicodedata.category(c) in INVISIBLE_CATEGORIES or c == "\u2800" else c for c in text
     ).strip()
     if not cleaned:
         raise SystemExit(

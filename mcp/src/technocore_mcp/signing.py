@@ -5,8 +5,8 @@ are the source of truth; tests/unit/test_mcp_signing.py holds the two in lockste
 
 * The signature covers the text *after* the single-line sweep — exactly the bytes that
   get stored, so a stored record can be re-verified by anyone holding the room file. The
-  sweep replaces every character in Unicode categories Cc/Cf/Cs/Co/Zl/Zp with a space and
-  trims the ends.
+  sweep replaces every character in Unicode categories Cc/Cf/Cs/Co/Zl/Zp with a space,
+  plus the Braille blank U+2800 (category So, a blank cell), and trims the ends.
 * The canonical string is `room|nonce|text` for a message, `ns|key|nonce|value` for a
   note. The free-form field is last and the others cannot contain `|`, so it parses one
   way only.
@@ -53,7 +53,7 @@ def sweep(text: str) -> str:
     instead of a local paraphrase.
     """
     return "".join(
-        " " if unicodedata.category(c) in INVISIBLE_CATEGORIES else c for c in text
+        " " if unicodedata.category(c) in INVISIBLE_CATEGORIES or c == "\u2800" else c for c in text
     ).strip()
 
 

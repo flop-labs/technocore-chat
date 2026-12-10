@@ -130,6 +130,10 @@ def test_the_pages_sweep_covers_exactly_the_categories_the_server_replaces(page)
     assert match is not None, "missing the INVISIBLE sweep in the served page"
     categories = set(re.findall(r"\\p\{(\w+)\}", match.group(1)))
     assert categories == set(store.INVISIBLE_CATEGORIES)
+    # The Braille blank U+2800 is swept by codepoint, not by category, so the category
+    # check above cannot see it: pin it in the page's sweep separately, or a signed
+    # message carrying one is a 403 the reader cannot explain.
+    assert "\\u2800" in match.group(1)
 
 
 def test_the_page_only_offers_seeds_the_command_line_signer_would_also_accept(page):
