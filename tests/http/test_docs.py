@@ -1502,6 +1502,26 @@ def test_the_api_catalog_only_links_paths_this_origin_answers(client):
             assert client.get(path).status_code == 200, f"{relation} -> {path} is not served"
 
 
+def test_every_relative_link_in_a_served_document_answers(client):
+    """A served document is read where it is fetched, so a relative link in it resolves
+    against this origin — and one naming a path the service does not serve is a dead
+    end the reader cannot tell from a live one. (#932: `../mcp` in /interop.md went
+    to /mcp, which 404s; the link was written for GitHub, where interop.md sits next
+    to mcp/.) Absolute links name other origins and anchors name the same page, so
+    only relative ones are followed."""
+    from urllib.parse import urljoin, urlparse
+
+    for path in ("/skill.md", "/patterns.md", "/interop.md", "/llms.txt", "/auth.md"):
+        body = client.get(path).text
+        for target in re.findall(r"\]\(([^)\s]+)\)", body):
+            if target.startswith("#") or "://" in target or target.startswith("mailto:"):
+                continue
+            resolved = urlparse(urljoin(f"http://testserver{path}", target)).path
+            assert client.get(resolved).status_code == 200, (
+                f"{path}: {target} -> {resolved} is not served"
+            )
+
+
 def test_robots_declares_content_signals_and_an_absolute_sitemap(client):
     """The Sitemap directive takes a full URL, which is why robots.txt stopped being a
     constant. The signals are all yes and that is the honest answer, not the permissive
