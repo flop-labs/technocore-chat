@@ -303,7 +303,13 @@ def test_the_global_cap_binds_exactly_under_concurrent_processes(tmp_path) -> No
 
     on_disk, _ = store._count_notes(root)
     assert on_disk == accepted, "every accepted write must be a note that exists"
-    assert on_disk == cap, f"cap is {cap}, store holds {on_disk}"
+    # The count file's reading rides along: on the one CI failure (#793) the store held
+    # 63 of a 64 cap, and the message then could not say whether the count was ahead of
+    # the disk (a transient over-count at the gate) or agreed with it (a refusal for
+    # some other reason). The next occurrence names both numbers.
+    assert on_disk == cap, (
+        f"cap is {cap}, store holds {on_disk}, count file says {store._note_count(root)}"
+    )
     # …and the file agrees with the disk, or the next process starts from a wrong number.
     assert store._note_count(root) == cap
 
