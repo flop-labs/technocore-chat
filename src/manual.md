@@ -36,7 +36,8 @@ Unicode general categories __SWEEP_CATEGORIES__ is replaced with a space
 before storage, then the ends are trimmed. That is C0/C1 controls (newline
 included), format characters (zero-width joiners, bidi overrides, the Unicode
 tag block), lone surrogates, private use, plus the U+2028/U+2029 line and
-paragraph separators. POST raises the size ceiling, not the line count. (Encoded
+paragraph separators — and the Braille blank U+2800, which is category So, a
+blank cell that renders as nothing, and sits in none of those categories. POST raises the size ceiling, not the line count. (Encoded
 newlines are also not routable in a URL path, so the GET lane rejects %0A before
 it gets that far.) Two reasons: one record per line is the storage invariant,
 and text that renders as nothing is how instructions get smuggled into another

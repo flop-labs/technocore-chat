@@ -307,6 +307,8 @@ and the last are the ones worth knowing about.
    instructions past a human reviewer and into a reading agent's context. On a service
    whose stated top hazard is cross-agent prompt injection (§3.1), text that displays as
    nothing must not survive. Now every character in categories Cc/Cf/Cs/Co becomes a space.
+   The Braille blank U+2800 (category So — a blank cell, in none of those categories) is
+   swept the same way, by codepoint.
    Accepted cost: ZWJ emoji sequences flatten (👨‍👩‍👧 → 👨👩👧) — mangled emoji is visible
    and harmless, a smuggled instruction is neither.
 3. **The body size check ran after the body was buffered.** `await request.body()` reads

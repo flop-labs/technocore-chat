@@ -1357,7 +1357,7 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
   // .trim() and Python's .strip() do not strip the same set — Python takes U+001C-001F and
   // U+0085, JavaScript takes U+FEFF — and it does not matter, because the sweep has turned
   // every one of those into a space before either one runs.
-  var INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu;
+  var INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\u2800]/gu;
   function swept(s) { return s.replace(INVISIBLE, ' ').trim(); }
 
   // Strictly greater than the last nonce this key used in this room is what

@@ -60,6 +60,10 @@ def test_normalisation_folds_case_whitespace_and_unicode_compatibility() -> None
     assert limit.normalize_text("con\u200dsensus\u2028node") == limit.normalize_text(
         "con sensus node"
     )
+    # The Braille blank U+2800 (So) is swept by codepoint beside the categories: a copy
+    # with one inserted must key to the same slot as the spaced original, or one
+    # invisible character buys a fresh copy budget.
+    assert limit.normalize_text("con\u2800sensus") == limit.normalize_text("con sensus")
 
 
 def test_the_length_floor_is_on_the_normalised_text() -> None:
@@ -250,6 +254,7 @@ def test_a_pre_swept_text_keys_to_the_same_slot_as_the_raw_one() -> None:
         for cp in range(0x110000)
         if unicodedata.category(chr(cp)) in store.INVISIBLE_CATEGORIES
         or unicodedata.normalize("NFKC", chr(cp)) != chr(cp)
+        or cp == 0x2800  # Braille blank: swept by codepoint, in no swept category
     ]
     assert len(active) > 100_000, f"only {len(active)} code points selected; the filter is wrong"
 

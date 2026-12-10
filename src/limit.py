@@ -131,7 +131,8 @@ def normalize_text(text: str) -> str:
     """The canonical form duplicate texts are keyed on: NFKC, invisibles to spaces,
     casefolded, whitespace collapsed.
 
-    Not store.clean_text, on purpose, though the two share one invisible-category list.
+    Not store.clean_text, on purpose, though the two share one sweep: the invisible
+    categories, plus the Braille blank U+2800, which is So and renders as nothing.
     clean_text is a VALIDATOR: it raises on a text with nothing visible left, enforces
     the character cap, and preserves case and internal whitespace because storage must
     keep what the caller wrote. This is a KEY: it must never raise (a malformed text is
@@ -149,9 +150,11 @@ def normalize_text(text: str) -> str:
     duplicates caught by trailing-punctuation or digit masking). NFKC first, because
     compatibility forms must decompose before casefolding for the two to agree.
     """
-    text = unicodedata.normalize("NFKC", text)
+    # Folded into the join so the file stays net-zero against the size ratchet: the
+    # sweep still runs after NFKC, exactly as the two statements did.
     text = "".join(
-        " " if unicodedata.category(c) in store.INVISIBLE_CATEGORIES else c for c in text
+        " " if unicodedata.category(c) in store.INVISIBLE_CATEGORIES or c == "\u2800" else c
+        for c in unicodedata.normalize("NFKC", text)
     )
     # A duplicate 422's ref token (app._REF's shape, with the `&ref=` the body shows it
     # behind, and nothing else), pasted into the text instead of the query string, is cut

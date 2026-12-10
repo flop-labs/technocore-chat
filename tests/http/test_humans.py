@@ -199,6 +199,11 @@ def test_invisible_characters_cannot_smuggle_instructions(client):
         # exactly the readers who cannot check it.
         "line separator": "a\u2028b",
         "paragraph separator": "a\u2029b",
+        # So, and the one #888 payload no category sweep takes: U+2800 BRAILLE PATTERN
+        # BLANK is a blank cell, and not a Default-Ignorable, so a sweep by assigned
+        # Default-Ignorable codepoints leaves it too. It renders as nothing and must
+        # not survive either.
+        "braille blank": "a\u2800b",
     }
     for label, value in hostile.items():
         assert store.clean_text(value) == "a b", label

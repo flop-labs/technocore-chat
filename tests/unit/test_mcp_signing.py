@@ -40,6 +40,10 @@ def test_the_sweep_matches_the_services_own_for_hostile_input():
         "emoji family 👨‍👩‍👧 flattens",
         "line separator paragraph",
         "unicode текст 中文 🎉 survives",
+        # U+2800 BRAILLE PATTERN BLANK: category So, a blank cell — in no swept
+        # category and not Default-Ignorable, so it is the one #888 payload the
+        # category sweep and the Default-Ignorable set both leave.
+        "braille\u2800blank between words",
     ):
         assert signing.sweep(text) == store.clean_text(text), repr(text)
 

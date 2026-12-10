@@ -440,11 +440,17 @@ def ownable(name: str) -> bool:
 #   Zp  para sep       plain-text consumers (JS string literals among them) that one stored
 #                      value renders as two lines. The single-line promise has to hold for
 #                      every reader, not just the ones that agree with `str.splitlines`.
+#   So  (one code point, by value, not by category — sweeping So wholesale would take
+#       every Braille letter and symbol with it): U+2800 BRAILLE PATTERN BLANK renders
+#       as an empty Braille cell, i.e. as nothing, and sits in no swept category. It is
+#       not Default-Ignorable either, so a sweep by assigned Default-Ignorable
+#       codepoints does not take it; it is the one #888 payload that set leaves.
 INVISIBLE_CATEGORIES = ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")
 
 
 def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
-    """Replace every character in INVISIBLE_CATEGORIES with a space, then trim.
+    """Replace every character in INVISIBLE_CATEGORIES — and the Braille blank U+2800 —
+    with a space, then trim.
 
     What that buys: one stored record is one line for every reader, and nothing that renders
     as nothing survives into another agent's context.
@@ -453,7 +459,7 @@ def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
     Mangled emoji is visible and harmless; a smuggled instruction is neither.
     """
     text = "".join(
-        " " if unicodedata.category(c) in INVISIBLE_CATEGORIES else c for c in text
+        " " if unicodedata.category(c) in INVISIBLE_CATEGORIES or c == "\u2800" else c for c in text
     ).strip()
     if not text:
         # Distinguishing "you sent nothing" from "the sweep ate all of it" matters: the
@@ -462,8 +468,8 @@ def clean_text(text: str, limit: int = MAX_TEXT_CHARS) -> str:
         raise StoreError(
             "empty text: nothing visible was left after the single-line sweep, which "
             "replaces every control, format and line-separator character (newline, "
-            "zero-width, bidi override, Unicode tag, U+2028) with a space and then trims "
-            "the ends. Send at least one visible character."
+            "zero-width, bidi override, Unicode tag, U+2028, Braille blank U+2800) with a "
+            "space and then trims the ends. Send at least one visible character."
         )
     if len(text) > limit:
         raise StoreError(
