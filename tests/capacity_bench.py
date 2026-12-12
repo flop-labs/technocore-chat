@@ -96,7 +96,7 @@ shape it was reading as flat is a line:
 Measured 2026-08-25 for 0.9.3, same container (tmpfs). The signed-write section builds its
 own room and ignores --scale, so these do not move with the caps:
 
-  per _last_nonce call, 8,255 records of 196 B, of which READ_BUDGET covers ~5,300:
+  per _last_nonce call, 8,255 records of 196 B, of which READ_BUDGET (the window then) covers ~5,300:
                                   scan-only   parse every   bytes reject
     DID absent from the window       0.8 ms        3.9 ms         2.2 ms   1.8x
     DID posted 3 records ago             n/a       ~0 ms          ~0 ms
@@ -264,7 +264,7 @@ def _parse_every(root: Path, room: str, did: str) -> int | None:
     """`_last_nonce` before the bytes-level reject. Kept here because a baseline that only
     exists in git history stops being run."""
     with store.room_path(root, room).open("rb") as f:
-        for raw in store.reverse_lines(f):
+        for raw in store.reverse_lines(f, max_bytes=store.MAX_ROOM_BYTES):
             rec = store._parse(raw)
             if rec is not None and rec.get("from") == did and isinstance(rec.get("nonce"), int):
                 return rec["nonce"]
@@ -274,21 +274,20 @@ def _parse_every(root: Path, room: str, did: str) -> int | None:
 def _scan_only(root: Path, room: str) -> None:
     """The floor: read the window backwards and parse nothing."""
     with store.room_path(root, room).open("rb") as f:
-        for _ in store.reverse_lines(f):
+        for _ in store.reverse_lines(f, max_bytes=store.MAX_ROOM_BYTES):
             pass
 
 
 def nonce_bench(root: Path, records: int) -> None:
     """A predicate scan, not a tail read: a DID that has NOT posted lately costs the whole
-    READ_BUDGET, which is the common case (lobby: 826 signed writes/min, 770 distinct DIDs,
-    a ~5,400-record window). It holds the room lock, so every signed write pays it. Both
+    retained ring, which is the common case (lobby: 826 signed writes/min, 770 distinct DIDs). It holds the room lock, so every signed write pays it. Both
     loops run over one file, so only the loop differs."""
     room, absent = "nonce-bench", _did(records + 5_000)
     path = _build_nonce_room(root, room, records)
     size = path.stat().st_size
     print(
         f"\nsigned-write path — _last_nonce over {records} records, {size >> 10} KiB "
-        f"({size // records} B each); READ_BUDGET covers ~{store.READ_BUDGET // (size // records)}"
+        f"({size // records} B each); the ring covers ~{store.MAX_ROOM_BYTES // (size // records)}"
     )
     assert didkey.is_did(absent), absent  # the shape claim, not a hope
     assert store._last_nonce(root, room, absent) is None
