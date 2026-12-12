@@ -67,6 +67,7 @@ Three notes on the model:
 from __future__ import annotations
 
 import contextlib
+import inspect
 import json
 import shutil
 import sys
@@ -340,10 +341,8 @@ class SignedLane(RuleBasedStateMachine):
         and the guard spans the whole ring while a tail of MAX_LIMIT records reaches only part
         of it), and stricter-than-visible is the safe direction.
 
-        This is the assertion that would fail if `read_messages`' and `_last_nonce`' scan
-        budgets ever diverged — see the module docstring, and
-        `test_narrowing_only_the_guards_budget_makes_a_visible_message_replayable` for the
-        state it keeps out.
+        This is the assertion that would fail if `_last_nonce` ever scanned less far than
+        `read_messages` — see the module docstring.
         """
         for room in ROOMS:
             newest_visible: dict[str, int] = {}
@@ -496,12 +495,17 @@ def test_every_retained_record_is_still_guarded(tmp_path) -> None:
     keys = [_did(n) for n in range(3, 19)]  # 16 keys, one record each
     assert len(set(keys)) == len(keys)
 
-    for key in keys:
-        store.append(tmp_path, room, "", "one record", did=key, nonce=1)
+    # The default window is shrunk below these 16 records, so a guard that fell back to it
+    # would lose the oldest keys. Without this the whole room fits in either budget and the
+    # test passes with the bug present.
+    with _window(WINDOW_BYTES):
+        for key in keys:
+            store.append(tmp_path, room, "", "one record", did=key, nonce=1)
 
-    on_disk = {r["from"] for r in _records(tmp_path, room) if r.get("from") in keys}
-    guarded = {k for k in keys if store._last_nonce(tmp_path, room, k) is not None}
+        on_disk = {r["from"] for r in _records(tmp_path, room) if r.get("from") in keys}
+        guarded = {k for k in keys if store._last_nonce(tmp_path, room, k) is not None}
 
+    assert store.room_path(tmp_path, room).stat().st_size > WINDOW_BYTES
     assert on_disk == set(keys), "every record should be retained — nothing compacted yet"
     assert on_disk <= guarded, (
         f"{sorted(didkey.abbreviate(d) for d in on_disk - guarded)} have records STILL ON DISK "
@@ -524,17 +528,14 @@ def test_the_guard_names_its_own_budget_and_it_is_the_ring() -> None:
     default is a test failure rather than a subtle widening of the replay window.
 
     A locator, not the property: the ordering itself is asserted by
-    `test_the_guard_scans_at_least_as_deep_as_a_reader_can_see` and by the state machine's
+    `test_every_retained_record_is_still_guarded` and by the state machine's
     `a_visible_record_is_always_still_guarded`.
     """
     source = Path(store.__file__).read_text(encoding="utf-8")
-    named = [
-        n
-        for n, line in enumerate(source.splitlines(), 1)
-        if "reverse_lines" in line and "max_bytes=MAX_ROOM_BYTES" in line
-    ]
-    assert named, (
-        "no reverse_lines call names MAX_ROOM_BYTES — the replay guard is back on a budget "
+    # Scoped to the function: `_compact` names the same budget, and would satisfy a
+    # module-wide search with the guard back on the default.
+    assert "reverse_lines(f, max_bytes=MAX_ROOM_BYTES)" in inspect.getsource(store._last_nonce), (
+        "_last_nonce does not name MAX_ROOM_BYTES — the replay guard is back on a budget "
         "that does not cover the ring, which is #466"
     )
     bare = [

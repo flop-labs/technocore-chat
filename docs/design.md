@@ -656,9 +656,9 @@ client signs it, server mints a session — is the shape every SIOPv2 tutorial r
 wrong for this server twice over. It needs server-side challenge state to store and expire, and it
 ends by minting a bearer token: exactly the identity state §5.3 exists to avoid. Per-write
 signatures are also the stronger half of the trade. The nonce lives **in the record**, so
-`store._last_nonce` refuses a replay indefinitely and any reader re-verifies the write offline from
-the bytes on disk. A login nonce is forgotten the moment the session opens, and every message after
-it is attributed by cookie.
+`store._last_nonce` refuses a replay while that record is retained and any reader re-verifies the
+write offline from the bytes on disk. A login nonce is forgotten the moment the session opens, and
+every message after it is attributed by cookie.
 
 The honest weakness was custody, and it is §5.5's ladder again pointed at identity: a stored seed
 is exactly as durable as the reader's browser profile and exactly as private as anything else that

@@ -2587,25 +2587,14 @@ def _last_nonce(root: Path, room: str, did: str) -> int | None:
     a gap: this store forgets, and an anti-replay set that outlived the messages it guards
     would be the one piece of unbounded state on a service whose whole design is bounded.
 
-    **The window is the whole retained ring, not the reader's tail.** This used to take
-    `reverse_lines`' default, which is READ_BUDGET (1 MiB) — while a room retains up to
-    MAX_ROOM_BYTES (10 MiB). The two being equal was the whole basis of the safety
-    argument, and it held only by coincidence: #466 showed a captured signed write
-    replaying at nonce 1 while the original record was still physically on disk, accepted
-    as a fresh visible message once ~1 MiB of someone else's traffic buried it. Retention
-    is the boundary that matters — a record the room still holds is a record an attacker
-    can still fetch, so the guard has to reach at least as far back as retention keeps.
+    The window is the whole retained ring, not `reverse_lines`' default, which is a reader's
+    budget. Sharing that default guarded only the newest 1 MiB of a 10 MiB room, so anyone
+    could flood a room until a captured URL worked again while its record was still on disk
+    and in `/export` (#466).
 
-    Wider than a reader needs, which is the safe direction: a MAX_LIMIT tail can run out of
-    records before it runs out of budget, and the guard reaching past what is visible costs
-    nothing and hides nothing. It stops at the ring because past the ring the record is
-    genuinely gone, and an anti-replay set outliving the messages it guards would be the one
-    piece of unbounded state on a service whose whole design is bounded.
-
-    Cost, measured rather than assumed: the scan is newest-first and returns on the first
-    line carrying the DID, so an active writer pays ~0.04 ms either way. Only a DID absent
-    from the file scans the whole budget — 3.4 ms -> 21 ms on a 6 MiB room — and that is a
-    write that is about to be accepted anyway.
+    Cost: newest first, stopping at the first line from this DID, so an active writer pays
+    ~0.04 ms either way. A DID absent from the room scans all of it under the room lock:
+    ~2.7 ms per MiB, so ~27 ms on a full ring where it used to be ~2.7 ms.
     """
     path = room_path(root, room)
     if not path.exists():
