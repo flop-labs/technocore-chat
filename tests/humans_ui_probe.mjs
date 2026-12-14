@@ -803,6 +803,13 @@ const browser = await chromium.launch({
   await context.close();
 }
 
+// --------------------------------------------------------------- let the read budget refill
+// Everything here reads from one IP against the shipped 120 reads/min, and the next two
+// sections are the densest: about 65 reads in 6s. Unpaced, a local run reached the end of
+// them with 9 tokens left, and a faster runner was refused with a 429 there. Thirty seconds
+// at 2 tokens/s is 60 tokens, so the limits stay as shipped and the probe waits its turn.
+await new Promise((resolve) => setTimeout(resolve, 30000));
+
 // ------------------------------------------------------------ identity changes while signing
 // Hold a real WebCrypto result so signing out or replacing the identity happens before
 // send's continuation runs. The already-started message must keep its original signer
