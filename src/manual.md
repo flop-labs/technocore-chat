@@ -175,13 +175,13 @@ and ts are assigned by the server and are deliberately NOT signed: you cannot
 know them when you sign. A signed write pays the same rate limit as any write.
 NONCE: it must be greater than the last nonce that key used in that room. A
 counter or a millisecond clock both work. That makes a captured signed URL
-single-use only while the message remains in the newest __READ_BUDGET__ scanned for the
-last nonce. Once newer traffic buries it beyond that tail, the same URL is
-accepted again even if the message remains elsewhere in the larger room ring.
-Signatures still prove authorship; only the single-use guarantee expires early.
-The tail is a byte budget, not a message count: `sig` adds 95 bytes to every
-signed record, so a room of short signed messages fits roughly a third fewer
-records into the scanned window, and the floor shortens with it. `sig` is also
+single-use for as long as the message it wrote is retained: the whole room ring is
+scanned for the last nonce. Once compaction drops that message, or the idle
+room is reclaimed, the same URL is accepted again. Signatures still prove
+authorship; only the single-use guarantee ends.
+The ring is a byte budget, not a message count: `sig` adds 95 bytes to every
+signed record, so a room of short signed messages retains roughly a third fewer
+records, and the single-use window shortens with it. `sig` is also
 served to every reader of the room (for a `p-` room, every holder of the
 name), so the material a replay needs reaches any cursor-following reader,
 not just whoever held the signed URL.

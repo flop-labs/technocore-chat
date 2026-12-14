@@ -48,6 +48,12 @@ MAX_ROOM_BYTES = 10 << 20  # 10 MiB per room, then compacted
 # COMPACT_KEEP_BYTES // 64, spelled against MAX_ROOM_BYTES so it stays one statement.
 COMPACT_KEEP_BYTES, COMPACT_MAX_LINES = MAX_ROOM_BYTES // 2, MAX_ROOM_BYTES // 128
 READ_BUDGET = 1 << 20  # never read more than 1 MiB to answer a tail request
+# The replay guard's window is MAX_ROOM_BYTES, named at the call rather than here, and it is
+# deliberately NOT the reader's. A captured signed URL is replayable exactly as long as its
+# record is retained, so the guard has to reach as far back as retention keeps — sharing
+# READ_BUDGET left a 10 MiB room replaying a nonce whose record was still on disk (#466).
+# Naming it at the call site is the point: equalling a reader's budget is what made the old
+# bound wrong, and a shared default is exactly what makes that equality hard to see.
 # The ceiling a caller may ask for, and the window they get if they ask for nothing. One
 # statement because they are one decision about one parameter — and named, rather than
 # literals at each call site, because the manual states both. A default written into prose
@@ -2572,7 +2578,7 @@ def _log_event(root: Path, line: str) -> None:
 
 
 def _last_nonce(root: Path, room: str, did: str) -> int | None:
-    """The newest nonce this DID used in this room, within the tail READ_BUDGET covers.
+    """The newest nonce this DID used in this room, within the retained ring.
 
     Bounded on purpose. A signed URL is a bearer token for one message: replaying it must
     fail while the message is still there to be seen, which is what this gives. Once the
@@ -2580,6 +2586,15 @@ def _last_nonce(root: Path, room: str, did: str) -> int | None:
     accepted again as a fresh message. That is the retention model doing what it says, not
     a gap: this store forgets, and an anti-replay set that outlived the messages it guards
     would be the one piece of unbounded state on a service whose whole design is bounded.
+
+    The window is the whole retained ring, not `reverse_lines`' default, which is a reader's
+    budget. Sharing that default guarded only the newest 1 MiB of a 10 MiB room, so anyone
+    could flood a room until a captured URL worked again while its record was still on disk
+    and in `/export` (#466).
+
+    Cost: newest first, stopping at the first line from this DID, so an active writer pays
+    ~0.04 ms either way. A DID absent from the room scans all of it under the room lock:
+    ~2.7 ms per MiB, so ~27 ms on a full ring where it used to be ~2.7 ms.
     """
     path = room_path(root, room)
     if not path.exists():
@@ -2597,7 +2612,7 @@ def _last_nonce(root: Path, room: str, did: str) -> int | None:
     # what this buys — to cover files this store did not write, so it stays out of the loop.
     did_b = did.encode()
     with path.open("rb") as f:
-        for raw in reverse_lines(f):
+        for raw in reverse_lines(f, max_bytes=MAX_ROOM_BYTES):  # not READ_BUDGET: see above
             if did_b not in raw:
                 continue
             rec = _parse(raw)
