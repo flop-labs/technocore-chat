@@ -244,9 +244,7 @@ def replay(rows, assignment, min_length, max_copies, window):
             if assignment[i] != worker:
                 continue
             total[label] += 1
-            if limit.dupe_refused(
-                "lobby", text, 1000.0 + i * step, window, min_length, max_copies
-            ):
+            if limit.dupe_refused("lobby", text, 1000.0 + i * step, window, min_length, max_copies):
                 refused[label] += 1
     return refused, total
 

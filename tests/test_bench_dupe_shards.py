@@ -63,12 +63,7 @@ def test_timed_replay_reports_peak_even_after_expiry() -> None:
         (float(i) / 1000, f"unique peak occupancy phrase {i}", "other")
         for i in range(limit.MAX_DUPE_KEYS + 1)
     ]
-    rows.extend(
-        [
-            (100.0 + i, f"late fresh occupancy phrase {i}", "other")
-            for i in range(3)
-        ]
-    )
+    rows.extend([(100.0 + i, f"late fresh occupancy phrase {i}", "other") for i in range(3)])
     refused, total, largest_ring = bench.replay_timed(
         rows, [0] * len(rows), min_length=0, max_copies=1, window=5
     )
