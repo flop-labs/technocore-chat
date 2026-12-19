@@ -77,6 +77,29 @@ def test_retained_floor_is_independent_of_limit_and_cursor(tmp_path):
     assert empty["first_retained_seq"] is None and empty["first_retained_ts"] is None
 
 
+def test_retained_floor_stays_on_the_tail_snapshot_during_compaction(tmp_path, monkeypatch):
+    import store
+
+    for text in ("one", "two", "three"):
+        store.append(tmp_path, "floor-race", "bot", text)
+    path = store.room_path(tmp_path, "floor-race")
+    real_reverse = store.reverse_lines
+
+    def compact_after_first(f, *args, **kwargs):
+        lines = real_reverse(f, *args, **kwargs)
+        yield next(lines)
+        monkeypatch.setattr(store, "reverse_lines", real_reverse)
+        store._compact(path, keep=1)
+        monkeypatch.setattr(store, "reverse_lines", compact_after_first)
+        yield from lines
+
+    monkeypatch.setattr(store, "reverse_lines", compact_after_first)
+    view = store.read_messages(tmp_path, "floor-race", limit=3)
+
+    assert [message["seq"] for message in view["messages"]] == [1, 2, 3]
+    assert view["first_retained_seq"] == 1
+
+
 def test_last_seq_does_not_rewind_when_every_visible_record_expires(tmp_path, monkeypatch):
     """An e- room whose visible messages have all aged past the TTL must still report the
     true high-water seq. Falling back to `since or 0` rewinds the cursor and contradicts

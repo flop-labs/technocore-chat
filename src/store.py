@@ -885,12 +885,12 @@ def _parse(line: bytes) -> dict | None:
             return rec
 
 
-def _retained_floor(path: Path, cutoff: float | None) -> dict | None:
-    """Oldest readable record in the room file (not the response window). Same expiry as read."""
-    with suppress(FileNotFoundError), path.open("rb") as f:
-        for raw in f:
-            if (r := _parse(raw)) is not None and (cutoff is None or not _expired(r, cutoff)):
-                return r
+def _retained_floor(f, cutoff: float | None) -> dict | None:
+    """Oldest readable record in an already-open room snapshot. Same expiry as read."""
+    f.seek(0)
+    for raw in f:
+        if (r := _parse(raw)) is not None and (cutoff is None or not _expired(r, cutoff)):
+            return r
 
 
 def read_messages(
@@ -904,8 +904,9 @@ def read_messages(
     # the scan stops there. `last_seq` deliberately does NOT filter — seq must keep
     # advancing past records nobody can read any more, or an expired room would reuse seqs.
     cutoff = _cutoff(room)
-    # Tail open first so a held fd still answers after a concurrent reap; floor is second.
-    out, head_seq = [], 0
+    # Keep both passes on the first descriptor: a compaction or reap between opens could
+    # otherwise pair messages from the old inode with a retained floor from the replacement.
+    out, head_seq, retained = [], 0, None
     with suppress(FileNotFoundError), path.open("rb") as f:
         for raw in reverse_lines(f):
             rec = _parse(raw)
@@ -919,8 +920,8 @@ def read_messages(
             out.append(rec)
             if len(out) >= limit:
                 break
+        retained = _retained_floor(f, cutoff)
     out.reverse()
-    retained = _retained_floor(path, cutoff)
     # Reaped rooms keep a floor high-water (#139). Only apply it when the caller sent a
     # cursor: a plain read of a reaped name still returns last_seq 0 (#585). Empty-window
     # last_seq is the room head (on-disk or floor), never min(since, head): expired e-
