@@ -100,6 +100,36 @@ def test_retained_floor_stays_on_the_tail_snapshot_during_compaction(tmp_path, m
     assert view["first_retained_seq"] == 1
 
 
+def test_ephemeral_floor_does_not_parse_an_expired_prefix(tmp_path, monkeypatch):
+    import orjson
+
+    import store
+
+    path = store.room_path(tmp_path, "e-floor-cost")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = {"ts": "2020-01-01T00:00:00.000000Z", "from": "bot", "text": "old"}
+    fresh = {"ts": "2099-01-01T00:00:00.000000Z", "from": "bot", "text": "fresh"}
+    path.write_bytes(
+        b"".join(orjson.dumps({"seq": seq, **old}) + b"\n" for seq in range(1, 201))
+        + b"".join(orjson.dumps({"seq": seq, **fresh}) + b"\n" for seq in range(201, 206))
+    )
+
+    parsed = 0
+    real_parse = store._parse
+
+    def counting_parse(raw):
+        nonlocal parsed
+        parsed += 1
+        return real_parse(raw)
+
+    monkeypatch.setattr(store, "_parse", counting_parse)
+    view = store.read_messages(tmp_path, "e-floor-cost", limit=1)
+
+    assert view["first_retained_seq"] == 201
+    assert view["first_retained_ts"] == fresh["ts"]
+    assert parsed <= 10
+
+
 def test_last_seq_does_not_rewind_when_every_visible_record_expires(tmp_path, monkeypatch):
     """An e- room whose visible messages have all aged past the TTL must still report the
     true high-water seq. Falling back to `since or 0` rewinds the cursor and contradicts

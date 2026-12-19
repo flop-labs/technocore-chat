@@ -541,11 +541,9 @@ def _migrate(legacy: Path, sharded: Path) -> None:
     under the lock, so a file migrated out from under it fails that stat and is skipped rather
     than deleted.
     """
-    try:
+    with suppress(OSError):
         sharded.parent.mkdir(parents=True, exist_ok=True)
         os.replace(legacy, sharded)
-    except OSError:
-        return  # lost the race, or cannot write: `_resolve` falls back to what is on disk
 
 
 def _resolve(d: Path, name: str, suffix: str) -> Path:
@@ -869,9 +867,7 @@ def _expired(rec: dict, cutoff: float) -> bool:
     """Fail closed on an unreadable `ts`: an `e-` room promises the record is gone by now,
     and a record whose age cannot be established cannot honour that promise. Elsewhere `ts`
     stays what it always was — an opaque string nothing parses."""
-    ts = rec.get("ts")
-    if not isinstance(ts, str):
-        return True
+    ts = str(rec.get("ts")) if isinstance(rec.get("ts"), str) else ""
     for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
         with suppress(ValueError):
             return datetime.strptime(ts, fmt).replace(tzinfo=UTC).timestamp() < cutoff
@@ -881,16 +877,22 @@ def _expired(rec: dict, cutoff: float) -> bool:
 def _parse(line: bytes) -> dict | None:
     with suppress(ValueError, UnicodeDecodeError):
         rec = orjson.loads(line)
-        if isinstance(rec, dict) and isinstance(rec.get("seq"), int):
-            return rec
+        return rec if isinstance(rec, dict) and isinstance(rec.get("seq"), int) else None
 
 
 def _retained_floor(f, cutoff: float | None) -> dict | None:
     """Oldest readable record in an already-open room snapshot. Same expiry as read."""
     f.seek(0)
-    for raw in f:
-        if (r := _parse(raw)) is not None and (cutoff is None or not _expired(r, cutoff)):
-            return r
+    first = next((r for raw in f if (r := _parse(raw)) is not None), None)
+    if cutoff is None or first is None or not _expired(first, cutoff):
+        return first
+    floor = None
+    for raw in reverse_lines(f, max_bytes=MAX_ROOM_BYTES):
+        if (r := _parse(raw)) is not None and _expired(r, cutoff):
+            return floor
+        if r is not None:
+            floor = r
+    return floor
 
 
 def read_messages(
@@ -944,10 +946,9 @@ def room_stamp(root: Path, room: str) -> tuple[int, int, int, int] | None:
     """The room file's (inode, size, mtime, ctime), or None when there is no room. Anything
     `read_messages` could answer differently moves it: an append grows the file, and a
     compaction or a recreate is a new inode. Expiry only ever removes messages."""
-    try:
+    with suppress(FileNotFoundError):
         return _stamp(room_path(root, room).stat())
-    except FileNotFoundError:
-        return None
+    return None
 
 
 # One chunk of an export in flight at a time, so a slow reader holds 64 KiB and never the
@@ -1078,11 +1079,10 @@ def _read_seq_state(path: Path) -> dict:
     # A shard that parses to anything but an object is not a map of rooms: `[]` used to reach
     # `.get` and raise AttributeError out of a room read. Absent, torn and hand-edited all
     # have to mean the same thing here — no state — because this answers a request.
-    try:
+    with suppress(OSError, orjson.JSONDecodeError):
         state = orjson.loads(path.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
-        return {}
-    return state if isinstance(state, dict) else {}
+        return state if isinstance(state, dict) else {}
+    return {}
 
 
 # Shard -> identity of the last copy verified to be in the writers' exact form. A verdict
@@ -1155,8 +1155,7 @@ def _seq_field(root: Path, room: str, key: str) -> int:
     hand-edited or truncated map must degrade to 0 (never existed) and never raise.
     """
     entry = _seq_entry(_seq_state_path(root, room), room)
-    if not isinstance(entry, dict):
-        entry = _read_seq_state(_seq_state_path(root)).get(room)
+    entry = entry if isinstance(entry, dict) else _read_seq_state(_seq_state_path(root)).get(room)
     value = entry.get(key) if isinstance(entry, dict) else None
     return value if isinstance(value, int) and value >= 0 else 0
 
