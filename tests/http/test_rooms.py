@@ -111,6 +111,29 @@ def test_timestamp_less_ephemeral_prefix_still_expires(client, tmp_path):
     assert view["first_retained_ts"] == newest["ts"]
 
 
+def test_interior_expired_record_keeps_floor_on_the_readable_tail(client, tmp_path):
+    """The floor must describe the same suffix the reverse read can return.
+
+    Normal writes make expiry a prefix, but an old timestamp can appear after a fresh
+    record when the wall clock steps back. The reader stops at that interior expired
+    record, so reporting the first fresh record in the file would claim a cursor is
+    recoverable when the response cannot return it.
+    """
+    import store
+
+    first = store.append(tmp_path, "e-interior", "bot", "first")
+    middle = store.append(tmp_path, "e-interior", "bot", "middle")
+    newest = store.append(tmp_path, "e-interior", "bot", "newest")
+    middle["ts"] = "2020-01-01T00:00:00.000000Z"
+    path = store.room_path(tmp_path, "e-interior")
+    path.write_text("".join(json.dumps(rec) + "\n" for rec in (first, middle, newest)))
+
+    view = client.get("/r/e-interior?format=json").json()
+    assert view["messages"] == [newest]
+    assert view["first_retained_seq"] == newest["seq"]
+    assert view["first_retained_ts"] == newest["ts"]
+
+
 def test_traversal_and_bad_names_rejected(client, tmp_path):
     assert client.get("/r/..%2F..%2Fetc/say/x/y").status_code in (400, 404)
     assert client.get("/r/UPPER/say/x/y").status_code == 400

@@ -881,17 +881,18 @@ def _parse(line: bytes) -> dict | None:
 
 
 def _retained_floor(f, cutoff: float | None) -> dict | None:
-    """Oldest readable record in an already-open room snapshot. Same expiry as read."""
-    f.seek(0)
-    first = next((r for raw in f if (r := _parse(raw)) is not None), None)
-    if cutoff is None or first is None or not _expired(first, cutoff):
-        return first
+    """Oldest record in the suffix the reverse read can return, in this snapshot."""
+    if cutoff is None:
+        f.seek(0)
+        return next((r for raw in f if (r := _parse(raw)) is not None), None)
     floor = None
     for raw in reverse_lines(f, max_bytes=MAX_ROOM_BYTES):
-        if (r := _parse(raw)) is not None and _expired(r, cutoff):
+        r = _parse(raw)
+        if r is None:
+            continue
+        if _expired(r, cutoff):
             return floor
-        if r is not None:
-            floor = r
+        floor = r
     return floor
 
 
