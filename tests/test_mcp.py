@@ -1184,6 +1184,17 @@ def test_write_note_rejects_an_unusable_did_mailbox_before_the_network(mcp, monk
     assert "must match" in text_of(bad)
     assert len(mcp.sent) == sent, "an unusable identity mailbox reached the origin"
 
+    # Advertising an empty contact field is not the same as omitting it. Both the
+    # legacy namespace and the sharded identity path must reject before posting.
+    for identity_ns in ("did", namespace):
+        empty = mcp.call(
+            "write_note",
+            {"namespace": identity_ns, "key": key, "value": f"{did} mailbox:"},
+        )
+        assert empty.is_error is True
+        assert "bad mailbox" in text_of(empty)
+        assert len(mcp.sent) == sent
+
     # The same bytes outside the documented identity namespaces are ordinary note data.
     generic = mcp.call(
         "write_note",
