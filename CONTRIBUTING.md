@@ -8,8 +8,13 @@ Do not report exploitable vulnerabilities in a public issue or pull request. Fol
 
 ## Development setup
 
-Python 3.12, with [`uv`](https://docs.astral.sh/uv/) for the environment and locked dependencies.
-`just` is one of those dependencies, so the sync is the whole setup:
+Use Python 3.12 and [`uv`](https://docs.astral.sh/uv/) on a Unix-like system with Bash.
+The recipes run in Bash, and the local server and tests need `fcntl.flock` for file locking.
+On Windows, run the commands below inside WSL, starting with the sync. Git Bash with native
+Windows Python can sync the dependencies but still fails with `ModuleNotFoundError: No module
+named 'fcntl'` when the tests import the store.
+
+`just` is a locked dependency, so there's no separate install:
 
 ```bash
 uv sync --frozen
