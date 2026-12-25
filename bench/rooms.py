@@ -60,7 +60,9 @@ os.environ.setdefault("CHAT_FSYNC", "0")
 
 
 def _requested(flag: str, argv: list[str]) -> str | None:
-    for i, a in enumerate(argv):
+    # Match argparse: the last explicit value wins.
+    for i in reversed(range(len(argv))):
+        a = argv[i]
         if a == flag and i + 1 < len(argv):
             return argv[i + 1]
         if a.startswith(flag + "="):
