@@ -58,29 +58,8 @@ from pathlib import Path
 # would only measure the setup. Set before `store` is imported: config reads env at import.
 os.environ.setdefault("CHAT_FSYNC", "0")
 
-
-def _requested(flag: str, argv: list[str]) -> str | None:
-    for i, a in enumerate(argv):
-        if a == flag and i + 1 < len(argv):
-            return argv[i + 1]
-        if a.startswith(flag + "="):
-            return a.split("=", 1)[1]
-    return None
-
-
-# --rooms is read here rather than from the parsed args, because MAX_ROOMS is an import-time
-# read of CHAT_MAX_ROOMS and the room-creation gate refuses past it: a ladder asking for more
-# rooms than the cap does not measure a bigger store, it dies in setup. The deployed cap is a
-# config value and not the code default, and since the walk is O(rooms on disk) it is the
-# single knob that decides what this benchmark is measuring. Raise both together or neither.
-_rooms = _requested("--rooms", sys.argv[1:])
-if _rooms:
-    os.environ["CHAT_MAX_ROOMS"] = _rooms
-
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 sys.path.insert(0, SRC)
-
-import store  # noqa: E402
 
 LADDER = (1, 10, 25, 50, 100, 150, 200)
 
@@ -92,6 +71,8 @@ def build(root: Path, rooms: int, deep: int, depth: int) -> float:
     first. That ordering is the whole point: a store whose deep rooms sort last would let
     every limit below `rooms - deep` skip the tail reads entirely.
     """
+    import store
+
     (root / "rooms").mkdir(parents=True, exist_ok=True)
     t = time.perf_counter()
     for i in range(max(0, rooms - deep)):
@@ -106,6 +87,8 @@ def build(root: Path, rooms: int, deep: int, depth: int) -> float:
 def once(root: Path, limit: int, cold: bool) -> float:
     """One `room_stats` call. `cold` drops the window memo and nothing else — `_listable`
     and the topic memo stay warm because in production they are: they survive writes."""
+    import store
+
     if cold:
         store._cached_window.cache_clear()
     t = time.perf_counter()
@@ -114,6 +97,8 @@ def once(root: Path, limit: int, cold: bool) -> float:
 
 
 def arm(root: Path, limit: int, cold: bool, reps: int) -> dict[str, float]:
+    import store
+
     if not cold:
         store._cached_window.cache_clear()
         store.room_stats(root, limit=limit)  # populate the memo; not measured
@@ -129,6 +114,8 @@ def contended(root: Path, limit: int, reps: int, writers: int, deep: int) -> dic
     production case, and it is why the contended arm is not simply the cold arm plus lock
     wait.
     """
+    import store
+
     stop = threading.Event()
 
     def churn(k: int) -> None:
@@ -162,18 +149,24 @@ def main() -> int:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument(
-        "--rooms", type=int, default=store.MAX_ROOMS, help="rooms on disk (default: the cap)"
-    )
+    p.add_argument("--rooms", type=int, help="rooms on disk (default: the cap)")
     p.add_argument("--deep", type=int, default=max(LADDER), help="how many hold a full window")
-    p.add_argument(
-        "--depth", type=int, default=store.WINDOW_MESSAGES, help="records in a deep room"
-    )
+    p.add_argument("--depth", type=int, help="records in a deep room")
     p.add_argument("--reps", type=int, default=5, help="timed calls per point")
     p.add_argument("--writers", type=int, default=0, help="concurrent appenders, cold arm")
     p.add_argument("--limits", type=int, nargs="+", default=list(LADDER))
     p.add_argument("--json", action="store_true", help="emit the rows as JSON, not a table")
     args = p.parse_args()
+
+    # The store reads its cap at import time; give it the same value build() will use.
+    if args.rooms is not None:
+        os.environ["CHAT_MAX_ROOMS"] = str(args.rooms)
+    import store
+
+    if args.rooms is None:
+        args.rooms = store.MAX_ROOMS
+    if args.depth is None:
+        args.depth = store.WINDOW_MESSAGES
 
     with tempfile.TemporaryDirectory(prefix="bench-rooms-") as tmp:
         root = Path(tmp)
