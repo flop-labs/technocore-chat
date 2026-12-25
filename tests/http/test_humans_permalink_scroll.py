@@ -142,7 +142,16 @@ function snapshot() {
   out.manualCleared = snapshot();
   await poll(input.views.ordinaryLatest);
   out.ordinaryLatest = snapshot();
-  out.requests = requests;
+  out.requests = requests.slice();
+  context.open('scroll', 61);
+  const notices = () => log.querySelectorAll('.empty').map(el => el.textContent);
+  await reply(input.views.future);
+  out.pending = notices();
+  await poll(input.views.history);
+  out.beforeTarget = notices();
+  await poll(input.views.latest);
+  out.arrived = snapshot();
+  out.afterTarget = notices();
   out.errors = errors;
   console.log(JSON.stringify(out));
 })().catch(error => { console.error(error); process.exitCode = 1; });
@@ -156,6 +165,7 @@ def scroll_behavior(client, tmp_path):
     for seq in range(1, 60):
         store.append(tmp_path, "scroll", "bot", f"message {seq}")
     views = {"initial": client.get("/r/scroll?since=9&format=json").json()}
+    views["future"] = client.get("/r/scroll?since=60&format=json").json()
     for name, seq in [("history", 60), ("latest", 61), ("manual", 62)]:
         store.append(tmp_path, "scroll", "bot", f"message {seq}")
         views[name] = client.get(f"/r/scroll?since={seq - 1}&format=json").json()
@@ -176,6 +186,14 @@ def scroll_behavior(client, tmp_path):
         timeout=10,
     )
     return json.loads(run.stdout)
+
+
+def test_future_permalink_notice_expires_when_the_target_arrives(scroll_behavior):
+    notice = "message 61 has not been posted yet"
+    assert notice in scroll_behavior["pending"]
+    assert scroll_behavior["beforeTarget"] == [notice]
+    assert scroll_behavior["afterTarget"] == []
+    assert scroll_behavior["arrived"]["highlighted"] == "#61"
 
 
 def test_permalink_centers_and_highlights_its_initial_message(scroll_behavior):

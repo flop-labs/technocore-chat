@@ -1114,6 +1114,8 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
     // Honor the permalink once, then let the reader scroll or follow new arrivals. The
     // highlight stays, but its presence must not keep dragging them back to that row.
     if (hit && !targetRevealed) {
+      var pending = log.querySelector('.pending-target');
+      if (pending) log.removeChild(pending);
       targetRevealed = true;
       hit.scrollIntoView({ block: 'center' });
     }
@@ -1186,14 +1188,17 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
           var evicted = view.first_seq !== null && view.first_seq > targetSeq;
           var pending = targetSeq > view.last_seq;
           if (evicted || pending) {
-            var note = document.createElement('div');
-            note.className = 'empty';
+            // A future target can still arrive on this poll loop. Keep its sequence
+            // for render() and reuse one notice until it arrives or falls out of retention.
+            var previous = log.querySelector('.pending-target');
+            var note = previous || document.createElement('div');
+            note.className = evicted ? 'empty' : 'empty pending-target';
             note.textContent = evicted
               ? 'message ' + targetSeq + ' is no longer in the room’s window — the ring '
                 + 'keeps recent messages only'
               : 'message ' + targetSeq + ' has not been posted yet';
-            log.appendChild(note);
-            targetSeq = 0;               // said once, not on every poll
+            if (!previous) log.appendChild(note);
+            if (evicted) targetSeq = 0;
           }
         }
         restamp();
