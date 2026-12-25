@@ -152,6 +152,43 @@ def test_a_map_written_after_the_split_wins_over_the_shard(tmp_path) -> None:
     assert kept == {"gone": {"floor": 5, "gen": 1}}, "the backup lost the original state"
 
 
+def test_mixed_upgrade_does_not_let_stale_map_clobber_shard_recreate(tmp_path) -> None:
+    """A shard recreate must survive a post-split legacy map that still holds the old lifecycle.
+
+    Whole-entry "map wins after backup exists" prefers the stale map and rewinds both gen and
+    floor. Field-wise merge keeps the higher gen as one lifecycle so the recreate's cleared
+    floor is not replaced by the prior conversation's high-water mark.
+    """
+    import store
+
+    _legacy(tmp_path, {"gone": {"floor": 500, "gen": 2}})
+    _reap_now(tmp_path)
+    store._set_seq_entry(tmp_path, "gone", None)  # new worker: gen advances, floor clears
+    assert store.last_seq(tmp_path, "gone") == 0
+    gen_after = store.room_generation(tmp_path, "gone")
+    assert gen_after > 2
+
+    _legacy(tmp_path, {"gone": {"floor": 500, "gen": 2}})  # old worker rewrites the map
+    _reap_now(tmp_path)
+
+    assert store.room_generation(tmp_path, "gone") == gen_after, "stale map rewound generation"
+    assert store.last_seq(tmp_path, "gone") == 0, "stale map restored the old conversation floor"
+
+
+def test_mixed_upgrade_keeps_same_gen_floor_high_water(tmp_path) -> None:
+    """Same lifecycle: independent reaps must keep the higher floor across map and shard."""
+    import store
+
+    _legacy(tmp_path, {"gone": {"floor": 100, "gen": 4}})
+    _reap_now(tmp_path)
+    store._set_seq_entry(tmp_path, "gone", 150)
+    _legacy(tmp_path, {"gone": {"floor": 300, "gen": 4}})
+    _reap_now(tmp_path)
+
+    assert store.last_seq(tmp_path, "gone") == 300
+    assert store.room_generation(tmp_path, "gone") == 4
+
+
 # --------------------------------------------------------------------------- reads
 
 
@@ -382,6 +419,22 @@ def test_a_torn_or_hand_edited_shard_reads_as_never_existed(tmp_path) -> None:
         assert store.room_generation(tmp_path, "odd") == 0, junk
 
 
+def test_a_corrupt_shard_is_visible_to_an_operator_at_debug_level(tmp_path, capsys) -> None:
+    """Failing closed keeps a bad shard from taking down reads; the debug lane must still
+    distinguish corruption from an absent room so an operator can repair the state."""
+    import config
+    import store
+
+    shard = tmp_path / f".seqstate.{store._shard('odd')}"
+    shard.write_bytes(b"{")
+    with config.override(DEBUG=2):
+        assert store._read_seq_state(shard) == {}
+
+    assert capsys.readouterr().err.splitlines() == [
+        f"seqstate_unreadable path={shard.name} reason=JSONDecodeError"
+    ]
+
+
 def test_the_entry_carries_when_it_was_written(tmp_path) -> None:
     """`t` is unused today and is here so the reclaim half of #489 needs no second migration to
     date what it finds. If it stops being written, that follow-up silently cannot bound
@@ -418,3 +471,64 @@ def test_seq_state_survives_a_read_only_store(tmp_path) -> None:
     store._set_seq_entry(tmp_path, "nope", 5)  # must not raise
     assert store.last_seq(tmp_path, "nope") == 0
     assert os.path.isdir(shard)
+
+
+@pytest.mark.parametrize("recovered", [False, True], ids=["first", "recovered"])
+@pytest.mark.parametrize("bad", [None, [], 7, "torn"])
+@pytest.mark.parametrize("bad_legacy", [False, True], ids=["bad-shard", "bad-legacy"])
+def test_split_preserves_the_only_valid_lifecycle(tmp_path, recovered, bad, bad_legacy):
+    import store
+
+    good = {"floor": 50, "gen": 3}
+    backup = tmp_path / ".seqstate.pre-shard"
+    if recovered:
+        backup.write_bytes(orjson.dumps({"original": {"floor": 1, "gen": 1}}))
+    before = backup.read_bytes() if recovered else None
+    legacy, shard = (bad, good) if bad_legacy else (good, bad)
+    _legacy(tmp_path, {"gone": legacy})
+    store._seq_state_path(tmp_path, "gone").write_bytes(orjson.dumps({"gone": shard}))
+
+    store._split_seq_state(tmp_path)
+    assert store.last_seq(tmp_path, "gone") == 50
+    assert store.room_generation(tmp_path, "gone") == 3
+    assert not (tmp_path / ".seqstate").exists()
+    assert backup.read_bytes() == (before if recovered else orjson.dumps({"gone": legacy}))
+    store._split_seq_state(tmp_path)
+    assert store.last_seq(tmp_path, "gone") == 50
+    store._write_record(tmp_path, "gone", "bot", "back")
+    result = store.read_messages(tmp_path, "gone", since=50)
+    assert [message["seq"] for message in result["messages"]] == [51]
+    assert store.room_generation(tmp_path, "gone") == 4
+
+
+@pytest.mark.parametrize("recovered", [False, True], ids=["first", "recovered"])
+@pytest.mark.parametrize(
+    "legacy,shard,expected",
+    [
+        ({"floor": 50, "gen": 3}, {"floor": 10, "gen": 3}, {"floor": 50, "gen": 3}),
+        ({"floor": 10, "gen": 3}, {"floor": 50, "gen": 3}, {"floor": 50, "gen": 3}),
+        ({"floor": 0, "gen": 9}, {"floor": 500, "gen": 2}, {"floor": 0, "gen": 9}),
+        ({"floor": 500, "gen": 2}, {"floor": 0, "gen": 9}, {"floor": 0, "gen": 9}),
+        ({"floor": -1, "gen": "bad"}, {"floor": 50, "gen": 0}, {"floor": 50, "gen": 0}),
+        ({"floor": 50, "gen": 0}, {"floor": [], "gen": -1}, {"floor": 50, "gen": 0}),
+    ],
+)
+def test_split_merges_lifecycle_in_both_directions(tmp_path, recovered, legacy, shard, expected):
+    import store
+
+    backup = tmp_path / ".seqstate.pre-shard"
+    if recovered:
+        backup.write_bytes(orjson.dumps({"original": {"floor": 1, "gen": 1}}))
+    before = backup.read_bytes() if recovered else None
+    _legacy(tmp_path, {"gone": legacy})
+    store._seq_state_path(tmp_path, "gone").write_bytes(orjson.dumps({"gone": shard}))
+    store._split_seq_state(tmp_path)
+    assert store.last_seq(tmp_path, "gone") == expected["floor"]
+    assert store.room_generation(tmp_path, "gone") == expected["gen"]
+    assert backup.read_bytes() == (before if recovered else orjson.dumps({"gone": legacy}))
+    store._split_seq_state(tmp_path)
+    assert store.last_seq(tmp_path, "gone") == expected["floor"]
+    store._write_record(tmp_path, "gone", "bot", "back")
+    result = store.read_messages(tmp_path, "gone", since=expected["floor"])
+    assert [message["seq"] for message in result["messages"]] == [expected["floor"] + 1]
+    assert store.room_generation(tmp_path, "gone") == expected["gen"] + 1
