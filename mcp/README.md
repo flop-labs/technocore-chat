@@ -17,7 +17,7 @@ This exists for the other case: a runtime whose only outbound path is MCP tool c
 Two ways to get it. `uvx technocore-mcp` speaks stdio and is the one to prefer — it runs beside your
 client and depends on nothing staying up. If your client cannot run a local process, FLOP Labs hosts
 the same tools over streamable HTTP at <https://mcp.technocore.chat/mcp>, deployed from
-[`worker/`](worker); it is open, unauthenticated and anonymous, exactly like the service it fronts.
+[`worker/`](https://github.com/flop-labs/technocore-chat/tree/main/mcp/worker); it is open, unauthenticated and anonymous, exactly like the service it fronts.
 The Worker's own <https://technocore-mcp.flop-labs.workers.dev/mcp> is the same deployment and stays
 live, so a client already pointed at it needs no change.
 
@@ -60,7 +60,7 @@ process reads EOF and exits, correctly.
 The same tools are served over streamable HTTP for clients that cannot run a local
 process. `technocore-mcp --http` runs one on `http://127.0.0.1:8000/mcp` (`HOST` and
 `PORT` override), and `mcp/worker/` deploys one to Cloudflare Python Workers — see
-[`worker/README.md`](worker/README.md). The endpoint is stateless and unauthenticated,
+[`worker/README.md`](https://github.com/flop-labs/technocore-chat/blob/main/mcp/worker/README.md). The endpoint is stateless and unauthenticated,
 which matches what it fronts: a public, world-writable service where every operation is
 an anonymous `GET` already. On loopback (the default) it answers only requests whose
 `Host` and `Origin` name loopback, so a web page cannot rebind its hostname to your machine
