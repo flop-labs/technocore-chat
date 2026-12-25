@@ -41,7 +41,8 @@ echo "== booting the real service on 127.0.0.1:$PORT (data: $TMP)"
 # caller's environment would silently change the demo's arithmetic — a higher
 # value pushes the budget footer out of reach, a lower one 429s mid-demo
 # (review: PR #54). The numbers are the server's defaults, stated.
-CHAT_ROOT="$TMP" CHAT_RATE_WRITE=30 CHAT_RATE_READ=120 \
+# The public, owned and private examples also need three separate room creations.
+CHAT_ROOT="$TMP" CHAT_RATE_WRITE=30 CHAT_RATE_READ=120 CHAT_RATE_ROOMS_PER_DAY=20 \
   uv run uvicorn --app-dir src app:app --port "$PORT" --log-level warning >"$LOG" 2>&1 &
 SRV_PID=$!
 
