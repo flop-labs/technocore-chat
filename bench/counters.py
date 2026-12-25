@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -356,21 +357,49 @@ def run(
                 print(f"{'':10}counters WRONG: persisted vs expected {off}")
 
 
+def _arms(value: str) -> list[str]:
+    # Unknown names otherwise leave store._bump untouched, measuring batched under
+    # whatever label the caller typed. The optional arms are not part of the default run.
+    arms = value.split(",")
+    for arm in arms:
+        if arm in ARMS or arm == "deferred":
+            continue
+        if arm.startswith("every"):
+            try:
+                seconds = float(arm[5:]) / 1000
+            except ValueError:
+                seconds = 0
+            if math.isfinite(seconds) and seconds > 0:
+                continue
+        raise argparse.ArgumentTypeError(
+            f"unknown arm {arm!r}; expected {', '.join(ARMS)}, deferred or every<positive ms>"
+        )
+    return arms
+
+
+def _mixes(value: str) -> list[str]:
+    mixes = value.split(",")
+    for mix in mixes:
+        if mix not in MIXES:
+            raise argparse.ArgumentTypeError(f"unknown mix {mix!r}; expected {', '.join(MIXES)}")
+    return mixes
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--procs", type=int, default=3)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--writes", type=int, default=500, help="per thread")
     ap.add_argument("--rounds", type=int, default=5)
-    ap.add_argument("--mixes", default=",".join(MIXES))
-    ap.add_argument("--arms", default=",".join(ARMS))
+    ap.add_argument("--mixes", type=_mixes, default=",".join(MIXES))
+    ap.add_argument("--arms", type=_arms, default=",".join(ARMS))
     ap.add_argument("--raw", action="store_true", help="print every round, not just the median")
     ap.add_argument("--fsync", default="1", choices=("0", "1"), help="CHAT_FSYNC for the run")
     ap.add_argument("--burst", type=int, default=0, help="idle 25ms every N writes (0: steady)")
     args = ap.parse_args()
     run(
-        [a for a in args.arms.split(",") if a],
-        [m for m in args.mixes.split(",") if m],
+        args.arms,
+        args.mixes,
         args.procs,
         args.threads,
         args.writes,
