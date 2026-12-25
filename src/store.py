@@ -1063,8 +1063,12 @@ def _read_seq_state(path: Path) -> dict:
     # have to mean the same thing here — no state — because this answers a request.
     try:
         state = orjson.loads(path.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
+    except (OSError, orjson.JSONDecodeError) as exc:
+        if not isinstance(exc, FileNotFoundError):
+            config._dbg(2, "seqstate_unreadable", path=path.name, reason=type(exc).__name__)
         return {}
+    if not isinstance(state, dict):
+        config._dbg(2, "seqstate_unreadable", path=path.name, reason=type(state).__name__)
     return state if isinstance(state, dict) else {}
 
 

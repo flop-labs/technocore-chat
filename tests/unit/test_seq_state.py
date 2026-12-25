@@ -419,6 +419,22 @@ def test_a_torn_or_hand_edited_shard_reads_as_never_existed(tmp_path) -> None:
         assert store.room_generation(tmp_path, "odd") == 0, junk
 
 
+def test_a_corrupt_shard_is_visible_to_an_operator_at_debug_level(tmp_path, capsys) -> None:
+    """Failing closed keeps a bad shard from taking down reads; the debug lane must still
+    distinguish corruption from an absent room so an operator can repair the state."""
+    import config
+    import store
+
+    shard = tmp_path / f".seqstate.{store._shard('odd')}"
+    shard.write_bytes(b"{")
+    with config.override(DEBUG=2):
+        assert store._read_seq_state(shard) == {}
+
+    assert capsys.readouterr().err.splitlines() == [
+        f"seqstate_unreadable path={shard.name} reason=JSONDecodeError"
+    ]
+
+
 def test_the_entry_carries_when_it_was_written(tmp_path) -> None:
     """`t` is unused today and is here so the reclaim half of #489 needs no second migration to
     date what it finds. If it stops being written, that follow-up silently cannot bound
