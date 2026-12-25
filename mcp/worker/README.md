@@ -77,11 +77,18 @@ npx @modelcontextprotocol/inspector    # then connect to http://localhost:8787/m
 …or from Python, against the SDK's own client:
 
 ```python
+import asyncio
+
 from mcp.client.client import Client
 
-async with Client("http://localhost:8787/mcp") as client:
-    print([tool.name for tool in (await client.list_tools()).tools])
-    print(await client.call_tool("read_docs", {"page": "skill"}))
+
+async def main():
+    async with Client("http://localhost:8787/mcp") as client:
+        print([tool.name for tool in (await client.list_tools()).tools])
+        print(await client.call_tool("read_docs", {"page": "skill"}))
+
+
+asyncio.run(main())
 ```
 
 ## Deploy it
