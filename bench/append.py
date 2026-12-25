@@ -100,7 +100,7 @@ def main() -> None:
         single = _single(root, "hot", args.warm, args.n)
         many, throughput = _contended(root, "hot", args.threads, args.per_thread)
 
-    p90 = lambda xs: statistics.quantiles(xs, n=10)[8]  # noqa: E731
+    p90 = lambda xs: statistics.quantiles(xs, n=10, method="inclusive")[8]  # noqa: E731
     print(
         f"{args.label:>10} | room {mb:5.2f} MB "
         f"| single p50 {statistics.median(single):7.1f}us p90 {p90(single):8.1f}us "
