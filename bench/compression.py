@@ -28,6 +28,7 @@ import time
 import zlib
 
 import brotli
+import zstandard
 
 # A room file's shape AND its entropy. The ratio is decided by the incompressible half —
 # a fresh ed25519 signature and a did:key per record, which no dictionary can help with —
@@ -90,6 +91,17 @@ def streamed_brotli(data: bytes, quality: int) -> tuple[int, float]:
     return out, time.perf_counter() - t
 
 
+def streamed_zstd(data: bytes, level: int) -> tuple[int, float]:
+    c = zstandard.ZstdCompressor(level=level).compressobj()
+    out = 0
+    t = time.perf_counter()
+    for i in range(0, len(data), CHUNK):
+        out += len(c.compress(data[i : i + CHUNK]))
+        out += len(c.flush(zstandard.COMPRESSOBJ_FLUSH_BLOCK))
+    out += len(c.flush())
+    return out, time.perf_counter() - t
+
+
 def main() -> None:
     data = corpus()
     raw = len(data)
@@ -102,6 +114,7 @@ def main() -> None:
     for level in (1, 4, 6, 9):
         n, dt = streamed_gzip(data, level)
         rows.append((f"gzip-{level}", n, dt))
+    rows.append(("zstd-3", *streamed_zstd(data, 3)))
     for label, n, dt in rows:
         print(f"{label:<12}{n:>12,}{raw / n:>8.2f}{dt * 1000:>9.1f}{raw / dt / 1e6:>10.1f}")
     print(
