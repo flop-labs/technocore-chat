@@ -130,6 +130,34 @@ def test_ephemeral_floor_does_not_parse_an_expired_prefix(tmp_path, monkeypatch)
     assert parsed <= 10
 
 
+def test_ephemeral_floor_matches_the_reader_after_an_interior_expired_record(tmp_path):
+    """The floor must stop at the same expiry boundary as the reverse reader.
+
+    This deliberately violates the normal append-time ordering: an old readable record
+    sits before an expired one, followed by a fresh record. The reader cannot return the
+    old record after it reaches the expired boundary, so the advertised floor must not
+    claim that seq 1 is retained.
+    """
+    import orjson
+
+    import store
+
+    path = store.room_path(tmp_path, "e-interior-floor")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = [
+        {"seq": 1, "ts": "2099-01-01T00:00:00.000000Z", "from": "bot", "text": "old"},
+        {"seq": 2, "ts": "2020-01-01T00:00:00.000000Z", "from": "bot", "text": "expired"},
+        {"seq": 3, "ts": "2099-01-01T00:00:00.000000Z", "from": "bot", "text": "fresh"},
+    ]
+    path.write_bytes(b"".join(orjson.dumps(record) + b"\n" for record in records))
+
+    view = store.read_messages(tmp_path, "e-interior-floor", limit=10)
+
+    assert [record["seq"] for record in view["messages"]] == [3]
+    assert view["first_retained_seq"] == 3
+    assert view["first_retained_ts"] == records[2]["ts"]
+
+
 def test_last_seq_does_not_rewind_when_every_visible_record_expires(tmp_path, monkeypatch):
     """An e- room whose visible messages have all aged past the TTL must still report the
     true high-water seq. Falling back to `since or 0` rewinds the cursor and contradicts
