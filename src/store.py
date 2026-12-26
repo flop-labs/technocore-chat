@@ -541,11 +541,9 @@ def _migrate(legacy: Path, sharded: Path) -> None:
     under the lock, so a file migrated out from under it fails that stat and is skipped rather
     than deleted.
     """
-    try:
+    with suppress(OSError):
         sharded.parent.mkdir(parents=True, exist_ok=True)
         os.replace(legacy, sharded)
-    except OSError:
-        return  # lost the race, or cannot write: `_resolve` falls back to what is on disk
 
 
 def _resolve(d: Path, name: str, suffix: str) -> Path:
@@ -869,22 +867,33 @@ def _expired(rec: dict, cutoff: float) -> bool:
     """Fail closed on an unreadable `ts`: an `e-` room promises the record is gone by now,
     and a record whose age cannot be established cannot honour that promise. Elsewhere `ts`
     stays what it always was — an opaque string nothing parses."""
-    ts = rec.get("ts")
-    if isinstance(ts, str):
-        for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
-            try:
-                return datetime.strptime(ts, fmt).replace(tzinfo=UTC).timestamp() < cutoff
-            except ValueError:
-                continue
+    ts = str(rec.get("ts")) if isinstance(rec.get("ts"), str) else ""
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+        with suppress(ValueError):
+            return datetime.strptime(ts, fmt).replace(tzinfo=UTC).timestamp() < cutoff
     return True
 
 
 def _parse(line: bytes) -> dict | None:
-    try:
+    with suppress(ValueError, UnicodeDecodeError):
         rec = orjson.loads(line)
-    except (ValueError, UnicodeDecodeError):
-        return None  # torn write at EOF, or hand-edited garbage
-    return rec if isinstance(rec, dict) and isinstance(rec.get("seq"), int) else None
+        return rec if isinstance(rec, dict) and isinstance(rec.get("seq"), int) else None
+
+
+def _retained_floor(f, cutoff: float | None) -> dict | None:
+    """Oldest record in the suffix the reverse read can return, in this snapshot."""
+    if cutoff is None:
+        f.seek(0)
+        return next((r for raw in f if (r := _parse(raw)) is not None), None)
+    floor = None
+    for raw in reverse_lines(f, max_bytes=MAX_ROOM_BYTES):
+        r = _parse(raw)
+        if r is None:
+            continue
+        if _expired(r, cutoff):
+            return floor
+        floor = r
+    return floor
 
 
 def read_messages(
@@ -898,12 +907,9 @@ def read_messages(
     # the scan stops there. `last_seq` deliberately does NOT filter — seq must keep
     # advancing past records nobody can read any more, or an expired room would reuse seqs.
     cutoff = _cutoff(room)
-    out: list[dict] = []
-    # The room's head, where a cursor past it is clamped (#565): echoing it back printed a
-    # `next:` that polls a dead cursor forever, and let a caller put a number of any width
-    # into every JSON reply. The newest record on disk, expired or not, for the same reason
-    # `last_seq` does not filter.
-    head_seq = 0
+    # Keep both passes on the first descriptor: a compaction or reap between opens could
+    # otherwise pair messages from the old inode with a retained floor from the replacement.
+    out, head_seq, retained = [], 0, None
     with suppress(FileNotFoundError), path.open("rb") as f:
         for raw in reverse_lines(f):
             rec = _parse(raw)
@@ -917,16 +923,23 @@ def read_messages(
             out.append(rec)
             if len(out) >= limit:
                 break
+        retained = _retained_floor(f, cutoff)
     out.reverse()
-    if not head_seq and since:  # no record on disk: a reaped room resumes from its floor (#139)
+    # Reaped rooms keep a floor high-water (#139). Only apply it when the caller sent a
+    # cursor: a plain read of a reaped name still returns last_seq 0 (#585). Empty-window
+    # last_seq is the room head (on-disk or floor), never min(since, head): expired e-
+    # rooms must advance past the gap, and a past-head cursor clamps to head (#565/#910).
+    if not head_seq and since is not None:
         head_seq = _seq_field(root, room, "floor")
     return {
         "room": room,
         "count": len(out),
-        "first_seq": out[0]["seq"] if out else None,
-        "last_seq": out[-1]["seq"] if out else min(since or 0, head_seq),
-        "generation": room_generation(root, room),
         "messages": out,
+        "first_seq": out[0]["seq"] if out else None,
+        "last_seq": out[-1]["seq"] if out else head_seq,
+        "first_retained_seq": retained["seq"] if retained else None,
+        "first_retained_ts": ts if isinstance(ts := (retained or {}).get("ts"), str) else None,
+        "generation": room_generation(root, room),
     }
 
 
@@ -934,10 +947,9 @@ def room_stamp(root: Path, room: str) -> tuple[int, int, int, int] | None:
     """The room file's (inode, size, mtime, ctime), or None when there is no room. Anything
     `read_messages` could answer differently moves it: an append grows the file, and a
     compaction or a recreate is a new inode. Expiry only ever removes messages."""
-    try:
+    with suppress(FileNotFoundError):
         return _stamp(room_path(root, room).stat())
-    except FileNotFoundError:
-        return None
+    return None
 
 
 # One chunk of an export in flight at a time, so a slow reader holds 64 KiB and never the
@@ -1068,11 +1080,10 @@ def _read_seq_state(path: Path) -> dict:
     # A shard that parses to anything but an object is not a map of rooms: `[]` used to reach
     # `.get` and raise AttributeError out of a room read. Absent, torn and hand-edited all
     # have to mean the same thing here — no state — because this answers a request.
-    try:
+    with suppress(OSError, orjson.JSONDecodeError):
         state = orjson.loads(path.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
-        return {}
-    return state if isinstance(state, dict) else {}
+        return state if isinstance(state, dict) else {}
+    return {}
 
 
 # Shard -> identity of the last copy verified to be in the writers' exact form. A verdict
@@ -1145,8 +1156,7 @@ def _seq_field(root: Path, room: str, key: str) -> int:
     hand-edited or truncated map must degrade to 0 (never existed) and never raise.
     """
     entry = _seq_entry(_seq_state_path(root, room), room)
-    if not isinstance(entry, dict):
-        entry = _read_seq_state(_seq_state_path(root)).get(room)
+    entry = entry if isinstance(entry, dict) else _read_seq_state(_seq_state_path(root)).get(room)
     value = entry.get(key) if isinstance(entry, dict) else None
     return value if isinstance(value, int) and value >= 0 else 0
 
@@ -1269,11 +1279,8 @@ def _engagement(nicks: Sequence[str]) -> dict:
     n = len(nicks)
     if not n:  # no parsable record in the window: no data, which is not the same as zero
         return {"window": 0, "zero_response_share": None, "nick_diversity": None}
-    return {
-        "window": n,
-        "zero_response_share": round(_unanswered(nicks) / n, 4),
-        "nick_diversity": round(len(set(nicks)) / n, 4),
-    }
+    zrs, div = round(_unanswered(nicks) / n, 4), round(len(set(nicks)) / n, 4)
+    return {"window": n, "zero_response_share": zrs, "nick_diversity": div}
 
 
 def _rollup(windows: list[Sequence[str]]) -> dict:
@@ -1282,25 +1289,23 @@ def _rollup(windows: list[Sequence[str]]) -> dict:
     Nicks are pooled globally too — one bot talking to itself in forty rooms should read as low
     diversity, not as forty separate healthy-looking rooms."""
     total = sum(len(w) for w in windows)
-    if not total:
-        return {
-            "window_cap": WINDOW_MESSAGES,
-            "windowed_messages": 0,
-            "zero_response_share": None,
-            "nick_diversity": None,
-        }
-    distinct = len({nick for w in windows for nick in w})
-    return {
+    base = {
         "window_cap": WINDOW_MESSAGES,
-        "windowed_messages": total,
-        "zero_response_share": round(sum(_unanswered(w) for w in windows) / total, 4),
-        "nick_diversity": round(distinct / total, 4),
+        "windowed_messages": total or 0,
+        "zero_response_share": None,
+        "nick_diversity": None,
     }
+    if not total:
+        return base
+    base["zero_response_share"] = round(sum(_unanswered(w) for w in windows) / total, 4)
+    base["nick_diversity"] = round(len({n for w in windows for n in w}) / total, 4)
+    return base
 
 
 def list_rooms(root: Path) -> list[str]:
-    names = (e.name[: -len(".jsonl")] for e in _walk(root / "rooms", ".jsonl"))
-    return sorted(n for n in names if _listable(n))
+    return sorted(
+        n for e in _walk(root / "rooms", ".jsonl") if _listable(n := e.name[: -len(".jsonl")])
+    )
 
 
 def _time_bucket(now: float, ttl: float) -> int:
